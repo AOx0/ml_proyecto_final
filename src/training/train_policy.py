@@ -78,6 +78,7 @@ class ValueHead(nn.Module):
         return self.net(z).squeeze(-1)
 
 
+# ctx:annotate JEPABCPolicy
 class JEPABCPolicy(nn.Module):
     """Combined encoder + trainable policy head for behavior cloning.
 
