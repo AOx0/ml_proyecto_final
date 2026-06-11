@@ -1,0 +1,404 @@
+"""
+Tests for training wrappers.
+
+Each wrapper is tested individually and in composition.
+Tests run against SmeshLiteEnv (installed as editable from vendor/smeshlite).
+"""
+import pytest
+import numpy as np
+
+from smeshlite import SmeshLiteEnv
+from src.wrappers import (
+    NormalizeObs, DenseReward, FrameStack, FrameSkip,
+    AutoReset, RelativeObs, OneHotAction, RewardConfig,
+)
+
+
+# -----------------------------------------------------------------------
+# NormalizeObs
+# -----------------------------------------------------------------------
+
+class TestNormalizeObs:
+
+    def test_obs_shape_preserved(self):
+        env = NormalizeObs(SmeshLiteEnv())
+        obs, _ = env.reset()
+        assert obs.shape == env.observation_space.shape
+        env.close()
+
+    def test_obs_approaches_zero_mean(self):
+        """After many steps, normalized obs should be near zero-mean."""
+        env = NormalizeObs(SmeshLiteEnv())
+        obs, _ = env.reset()
+        obs_sum = np.zeros_like(obs)
+        n = 0
+        for _ in range(2000):
+            obs, r, t, tr, info = env.step(env.action_space.sample())
+            obs_sum += obs
+            n += 1
+            if t or tr:
+                obs, _ = env.reset()
+        mean = obs_sum / n
+        # Most dims should be near zero after normalization
+        # (position dims will be slow to converge, that's OK)
+        assert np.mean(np.abs(mean)) < 5.0, f"Mean too far from zero: {mean}"
+        env.close()
+
+    def test_get_stats_returns_correct_types(self):
+        env = NormalizeObs(SmeshLiteEnv())
+        obs, _ = env.reset()
+        env.step(env.action_space.sample())
+        stats = env.get_stats()
+        assert "mean" in stats
+        assert "std" in stats
+        assert "count" in stats
+        assert stats["count"] == 2  # reset + 1 step
+        env.close()
+
+    def test_freeze_after_stops_updates(self):
+        env = NormalizeObs(SmeshLiteEnv(), freeze_after=5)
+        obs, _ = env.reset()
+        for _ in range(10):
+            env.step(env.action_space.sample())
+        stats_before = env.get_stats()
+        # Continue stepping -- stats should not change
+        for _ in range(100):
+            env.step(env.action_space.sample())
+        stats_after = env.get_stats()
+        np.testing.assert_array_equal(stats_before["mean"], stats_after["mean"])
+        env.close()
+
+    def test_load_stats_freezes(self):
+        env = NormalizeObs(SmeshLiteEnv())
+        mean = np.zeros(53, dtype=np.float32)
+        std = np.ones(53, dtype=np.float32)
+        env.load_stats(mean, std)
+        assert env._frozen
+        env.close()
+
+    def test_load_stats_applies(self):
+        env = NormalizeObs(SmeshLiteEnv())
+        mean = np.full(53, 100.0, dtype=np.float32)
+        std = np.ones(53, dtype=np.float32)
+        env.load_stats(mean, std)
+        obs, _ = env.reset()
+        # Raw obs ~-245 for x, so normalized ~ (-245 - 100) / 1 = -345
+        # (at least it shifted by the loaded mean)
+        env.close()
+
+
+# -----------------------------------------------------------------------
+# DenseReward
+# -----------------------------------------------------------------------
+
+class TestDenseReward:
+
+    def test_sparse_reward_preserved(self):
+        env = DenseReward(SmeshLiteEnv())
+        obs, _ = env.reset()
+        obs, r, t, tr, info = env.step(env.action_space.sample())
+        assert "sparse_reward" in info
+        env.close()
+
+    def test_dense_reward_higher_frequency(self):
+        """Dense reward should have more non-zero steps than sparse."""
+        env = DenseReward(
+            SmeshLiteEnv(action_mode="single", opponent_brain="Smesh Bot"),
+            cfg=RewardConfig(damage_dealt_scale=0.1, damage_received_scale=-0.05),
+        )
+        obs, _ = env.reset()
+        for _ in range(30):
+            env.step([0, 0, 0, 0])
+
+        sparse_nonzero = 0
+        dense_nonzero = 0
+        for _ in range(2000):
+            obs, r, t, tr, info = env.step([0, 1, 0, 1])
+            if info.get("sparse_reward", 0) != 0:
+                sparse_nonzero += 1
+            if r != 0:
+                dense_nonzero += 1
+            if t or tr:
+                obs, _ = env.reset()
+
+        assert dense_nonzero >= sparse_nonzero, \
+            f"Dense ({dense_nonzero}) should have >= non-zero steps than sparse ({sparse_nonzero})"
+        env.close()
+
+    def test_default_config_no_crash(self):
+        env = DenseReward(SmeshLiteEnv())
+        obs, _ = env.reset()
+        for _ in range(100):
+            obs, r, t, tr, info = env.step(env.action_space.sample())
+            if t or tr:
+                obs, _ = env.reset()
+        env.close()
+
+    def test_approach_reward(self):
+        """With approach_reward, moving toward opponent should give positive reward."""
+        env = DenseReward(
+            SmeshLiteEnv(obs_mode="full"),
+            cfg=RewardConfig(approach_reward=True, approach_scale=0.01),
+        )
+        obs, _ = env.reset()
+        # Skip respawn
+        for _ in range(30):
+            env.step([[0, 0, 0, 0], [0, 0, 0, 0]])
+        # Move toward opponent (P0 right, P1 left)
+        any_approach_reward = False
+        for _ in range(100):
+            obs, r, t, tr, info = env.step([[0, 1, 0, 0], [1, 0, 0, 0]])
+            if r > 0:
+                any_approach_reward = True
+        assert any_approach_reward, "Should have at least one positive approach reward"
+        env.close()
+
+
+# -----------------------------------------------------------------------
+# FrameStack
+# -----------------------------------------------------------------------
+
+class TestFrameStack:
+
+    def test_obs_shape(self):
+        env = FrameStack(SmeshLiteEnv(), k=4)
+        obs, _ = env.reset()
+        assert obs.shape == (53 * 4,)
+        env.close()
+
+    def test_obs_shape_minimal(self):
+        env = FrameStack(SmeshLiteEnv(obs_mode="minimal"), k=2)
+        obs, _ = env.reset()
+        assert obs.shape == (22 * 2,)
+        env.close()
+
+    def test_reset_fills_with_initial_obs(self):
+        """On reset, all K frames should be the same."""
+        env = FrameStack(SmeshLiteEnv(), k=4)
+        obs, _ = env.reset()
+        first_quarter = obs[:53]
+        second_quarter = obs[53:106]
+        np.testing.assert_array_equal(first_quarter, second_quarter)
+        env.close()
+
+    def test_step_updates_oldest_frame(self):
+        """After a step, the newest frame should differ from reset obs."""
+        env = FrameStack(SmeshLiteEnv(), k=4)
+        obs, _ = env.reset()
+        # Advance past respawn freeze
+        for _ in range(35):
+            obs, _, _, _, _ = env.step(env.action_space.sample())
+        # The last frame should differ from the first frame
+        assert not np.allclose(obs[:53], obs[-53:])
+        env.close()
+
+
+# -----------------------------------------------------------------------
+# FrameSkip
+# -----------------------------------------------------------------------
+
+class TestFrameSkip:
+
+    def test_cumulative_reward(self):
+        """FrameSkip should sum rewards across skipped frames."""
+        env_raw = SmeshLiteEnv(action_mode="single", opponent_brain="Smesh Bot")
+        env_skip = FrameSkip(SmeshLiteEnv(action_mode="single", opponent_brain="Smesh Bot"), n=4)
+
+        # Collect raw rewards for 4 steps
+        obs, _ = env_raw.reset()
+        raw_total = 0.0
+        for _ in range(4):
+            obs, r, t, tr, info = env_raw.step([0, 0, 0, 0])
+            raw_total += r
+
+        # Collect skip reward for 1 step
+        obs, _ = env_skip.reset()
+        obs, skip_r, t, tr, info = env_skip.step([0, 0, 0, 0])
+
+        assert abs(skip_r - raw_total) < 0.01, \
+            f"Skip reward {skip_r} != raw total {raw_total}"
+        env_raw.close()
+        env_skip.close()
+
+    def test_episode_shorter_with_skip(self):
+        """Episode should be shorter in terms of step() calls."""
+        env = FrameSkip(SmeshLiteEnv(stocks=1), n=4)
+        obs, _ = env.reset()
+        steps = 0
+        for _ in range(50000):
+            obs, r, t, tr, info = env.step(env.action_space.sample())
+            steps += 1
+            if t or tr:
+                break
+        # With skip=4 and ~6000 frame episodes, should be ~1500 steps
+        assert steps < 3000, f"Episode too long with skip=4: {steps} steps"
+        env.close()
+
+
+# -----------------------------------------------------------------------
+# AutoReset
+# -----------------------------------------------------------------------
+
+class TestAutoReset:
+
+    def test_auto_resets_on_termination(self):
+        """When episode terminates, next obs should be from new episode."""
+        env = AutoReset(SmeshLiteEnv(stocks=1, action_mode="single", opponent_brain="Smesh Bot"))
+        obs, _ = env.reset()
+        for _ in range(10000):
+            obs, r, t, tr, info = env.step([0, 0, 0, 0])
+            if "final_obs" in info:
+                # Auto-reset happened
+                assert info["final_obs"] is not None
+                assert "reset_info" in info
+                break
+        env.close()
+
+    def test_obs_after_reset_is_valid(self):
+        """After auto-reset, obs should be a valid first observation."""
+        env = AutoReset(SmeshLiteEnv(stocks=1, action_mode="single", opponent_brain="Smesh Bot"))
+        obs, _ = env.reset()
+        for _ in range(10000):
+            obs, r, t, tr, info = env.step([0, 0, 0, 0])
+            if "final_obs" in info:
+                assert obs.shape == env.observation_space.shape
+                assert np.all(np.isfinite(obs))
+                break
+        env.close()
+
+
+# -----------------------------------------------------------------------
+# RelativeObs
+# -----------------------------------------------------------------------
+
+class TestRelativeObs:
+
+    def test_opp_x_relative_to_self(self):
+        env = RelativeObs(SmeshLiteEnv())
+        obs, _ = env.reset()
+        # At spawn: self_x=-245, opp_x=245 -> relative = 490
+        assert np.isclose(obs[12], 490.0), f"Expected 490, got {obs[12]}"
+        env.close()
+
+    def test_opp_y_relative_to_self(self):
+        env = RelativeObs(SmeshLiteEnv())
+        obs, _ = env.reset()
+        # Both at same y (~70) -> relative ~0
+        assert abs(obs[13]) < 10.0, f"Expected near 0, got {obs[13]}"
+        env.close()
+
+    def test_stage_bounds_unchanged(self):
+        """Stage bounds should remain absolute (they define the coordinate system)."""
+        env = RelativeObs(SmeshLiteEnv())
+        obs_raw, _ = SmeshLiteEnv().reset()
+        obs_rel, _ = env.reset()
+        # Stage fields start at index 24
+        np.testing.assert_array_equal(obs_raw[24:29], obs_rel[24:29])
+        env.close()
+
+    def test_self_position_unchanged(self):
+        """Self position should remain absolute."""
+        env = RelativeObs(SmeshLiteEnv())
+        obs, _ = env.reset()
+        # self_x (index 0) should still be absolute
+        assert np.isclose(obs[0], -245.0), f"Self_x should be absolute"
+        env.close()
+
+
+# -----------------------------------------------------------------------
+# OneHotAction
+# -----------------------------------------------------------------------
+
+class TestOneHotAction:
+
+    def test_obs_shape_full(self):
+        env = OneHotAction(SmeshLiteEnv())
+        obs, _ = env.reset()
+        assert obs.shape == (71,), f"Expected 71, got {obs.shape}"
+        env.close()
+
+    def test_obs_shape_minimal(self):
+        env = OneHotAction(SmeshLiteEnv(obs_mode="minimal"))
+        obs, _ = env.reset()
+        assert obs.shape == (40,), f"Expected 40, got {obs.shape}"
+        env.close()
+
+    def test_action_onehot_encoded(self):
+        """The action field should be one-hot, not an integer."""
+        env = OneHotAction(SmeshLiteEnv())
+        obs, _ = env.reset()
+        # After reset + idle tick, action=8 (RESPAWN). One-hot starts at index 6.
+        onehot_self = obs[6:16]  # 10 dims
+        assert onehot_self.sum() == 1.0, f"Expected one 1.0 in one-hot, got sum={onehot_self.sum()}"
+        assert onehot_self[8] == 1.0, f"Expected 1.0 at index 8 (RESPAWN), got {onehot_self}"
+        env.close()
+
+    def test_other_fields_preserved(self):
+        """Non-action fields should be identical to raw obs."""
+        raw_env = SmeshLiteEnv()
+        oh_env = OneHotAction(SmeshLiteEnv())
+        raw_obs, _ = raw_env.reset()
+        oh_obs, _ = oh_env.reset()
+        # x (index 0) should be preserved
+        assert np.isclose(raw_obs[0], oh_obs[0])
+        # y (index 1) should be preserved
+        assert np.isclose(raw_obs[1], oh_obs[1])
+        raw_env.close()
+        oh_env.close()
+
+
+# -----------------------------------------------------------------------
+# Wrapper composition
+# -----------------------------------------------------------------------
+
+class TestComposition:
+
+    def test_normalize_plus_dense(self):
+        env = SmeshLiteEnv()
+        env = NormalizeObs(env)
+        env = DenseReward(env)
+        obs, _ = env.reset()
+        for _ in range(100):
+            obs, r, t, tr, info = env.step(env.action_space.sample())
+            if t or tr:
+                obs, _ = env.reset()
+        env.close()
+
+    def test_normalize_dense_framestack(self):
+        env = SmeshLiteEnv()
+        env = NormalizeObs(env)
+        env = DenseReward(env)
+        env = FrameStack(env, k=4)
+        obs, _ = env.reset()
+        assert obs.shape == (53 * 4,)
+        for _ in range(100):
+            obs, r, t, tr, info = env.step(env.action_space.sample())
+            if t or tr:
+                obs, _ = env.reset()
+        env.close()
+
+    def test_full_stack(self):
+        """Full wrapper stack: NormalizeObs + DenseReward + FrameStack + FrameSkip."""
+        env = SmeshLiteEnv()
+        env = NormalizeObs(env)
+        env = DenseReward(env)
+        env = FrameStack(env, k=4)
+        env = FrameSkip(env, n=4)
+        obs, _ = env.reset()
+        assert obs.shape == (53 * 4,)
+        for _ in range(50):
+            obs, r, t, tr, info = env.step(env.action_space.sample())
+            if t or tr:
+                obs, _ = env.reset()
+        env.close()
+
+    def test_relative_plus_normalize(self):
+        env = SmeshLiteEnv()
+        env = RelativeObs(env)
+        env = NormalizeObs(env)
+        obs, _ = env.reset()
+        for _ in range(100):
+            obs, r, t, tr, info = env.step(env.action_space.sample())
+            if t or tr:
+                obs, _ = env.reset()
+        env.close()

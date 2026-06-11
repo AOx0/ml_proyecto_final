@@ -1,0 +1,363 @@
+"""
+Training wrappers for SmeshLite -- composable Gymnasium transforms.
+
+Each wrapper does one thing. They compose freely:
+
+    env = SmeshLiteEnv()
+    env = NormalizeObs(env)
+    env = DenseReward(env, cfg=RewardConfig(damage_dealt_scale=0.1))
+    env = FrameStack(env, k=4)
+    env = FrameSkip(env, n=4)
+
+No wrapper modifies the engine's internal state or breaks
+state serialization. The engine provides raw data; these
+wrappers transform it for learning.
+
+SmeshLite-specific wrappers (DenseReward, RelativeObs, OneHotAction)
+read from the info dict produced by SmeshLiteEnv.step().
+Generic wrappers (NormalizeObs, FrameStack, FrameSkip, AutoReset)
+work with any Gymnasium env.
+"""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+
+import gymnasium as gym
+from gymnasium import spaces
+import numpy as np
+
+
+# -----------------------------------------------------------------------
+# 6.1 NormalizeObs
+# -----------------------------------------------------------------------
+
+class NormalizeObs(gym.ObservationWrapper):
+    """Running mean/std normalization using Welford's online algorithm.
+
+    Normalizes observations to approximately zero-mean, unit-variance.
+    Stats can be frozen for evaluation or loaded from pre-computed values.
+
+    Args:
+        env: Gymnasium environment.
+        eps: Small constant for numerical stability in division.
+        freeze_after: If set, freeze running stats after this many steps.
+    """
+
+    def __init__(self, env: gym.Env, eps: float = 1e-8, freeze_after: int | None = None) -> None:
+        super().__init__(env)
+        self.eps = eps
+        self.freeze_after = freeze_after
+        self._count = 0
+        obs_shape = env.observation_space.shape
+        self._mean = np.zeros(obs_shape, dtype=np.float64)
+        self._var = np.ones(obs_shape, dtype=np.float64)
+        self._frozen = False
+
+    def observation(self, obs: np.ndarray) -> np.ndarray:
+        if not self._frozen:
+            self._update(obs)
+        std = np.sqrt(self._var) + self.eps
+        return ((obs - self._mean) / std).astype(np.float32)
+
+    def _update(self, obs: np.ndarray) -> None:
+        """Welford's online algorithm for numerical stability."""
+        self._count += 1
+        delta = obs.astype(np.float64) - self._mean
+        self._mean += delta / self._count
+        delta2 = obs.astype(np.float64) - self._mean
+        self._var += delta * delta2 / self._count
+        if self.freeze_after is not None and self._count >= self.freeze_after:
+            self._frozen = True
+
+    def get_stats(self) -> dict[str, np.ndarray]:
+        """Export current mean/std for offline use."""
+        return {
+            "mean": self._mean.astype(np.float32).copy(),
+            "std": (np.sqrt(self._var) + self.eps).astype(np.float32).copy(),
+            "count": self._count,
+        }
+
+    def load_stats(self, mean: np.ndarray, std: np.ndarray) -> None:
+        """Load frozen stats (e.g., from a pre-computed dataset)."""
+        self._mean = mean.astype(np.float64).copy()
+        self._var = (std ** 2).astype(np.float64).copy()
+        self._frozen = True
+
+
+# -----------------------------------------------------------------------
+# 6.2 DenseReward
+# -----------------------------------------------------------------------
+
+@dataclass
+class RewardConfig:
+    """Configuration for dense reward shaping.
+
+    The engine provides raw damage/stock events in the info dict.
+    This config controls how those events become reward signals.
+    """
+    damage_dealt_scale: float = 0.1       # reward per point of damage dealt
+    damage_received_scale: float = -0.05  # penalty per point of damage received
+    ko_reward: float = 1.0               # reward for KOing opponent
+    death_penalty: float = -1.0           # penalty for dying
+    approach_reward: bool = False         # reward for moving toward opponent
+    approach_scale: float = 0.001        # scale for approach reward
+    time_alive_scale: float = 0.0        # reward per step alive
+
+
+class DenseReward(gym.Wrapper):
+    """Replace sparse reward with dense reward computed from info dict events.
+
+    Uses info["damage"], info["stocks"], and optionally info["obs"]
+    to compute shaped reward. The original sparse reward is preserved
+    in info["sparse_reward"].
+
+    This wrapper is SmeshLite-specific: it reads from the info dict
+    fields that SmeshLiteEnv.step() produces.
+    """
+
+    def __init__(self, env: gym.Env, cfg: RewardConfig | None = None) -> None:
+        super().__init__(env)
+        self.cfg = cfg or RewardConfig()
+        self._prev_damage: list[float] | None = None
+        self._prev_stocks: list[int] | None = None
+        self._prev_obs: np.ndarray | None = None
+
+    def reset(self, **kwargs):
+        obs, info = super().reset(**kwargs)
+        n = getattr(self.env, "n_players", 2)
+        self._prev_damage = info.get("damage", [0.0] * n)
+        self._prev_stocks = info.get("stocks", [3] * n)
+        self._prev_obs = obs.copy()
+        return obs, info
+
+    def step(self, action):
+        obs, reward, term, trunc, info = super().step(action)
+        # Preserve original reward
+        info["sparse_reward"] = reward
+
+        cur_damage = info.get("damage", self._prev_damage)
+        cur_stocks = info.get("stocks", self._prev_stocks)
+        n = len(cur_damage) if cur_damage is not None else 2
+
+        dense_r = 0.0
+        for i in range(n):
+            # Damage dealt to opponents
+            for j in range(n):
+                if j == i:
+                    continue
+                if self._prev_damage is not None and cur_damage is not None:
+                    dmg_dealt = self._prev_damage[j] - cur_damage[j]
+                    dense_r += self.cfg.damage_dealt_scale * max(dmg_dealt, 0)
+                if self._prev_stocks is not None and cur_stocks is not None:
+                    stock_taken = self._prev_stocks[j] - cur_stocks[j]
+                    dense_r += self.cfg.ko_reward * max(stock_taken, 0)
+
+            # Damage received / death
+            if self._prev_damage is not None and cur_damage is not None:
+                dmg_received = cur_damage[i] - self._prev_damage[i]
+                dense_r += self.cfg.damage_received_scale * max(dmg_received, 0)
+            if self._prev_stocks is not None and cur_stocks is not None:
+                stock_lost = self._prev_stocks[i] - cur_stocks[i]
+                dense_r += self.cfg.death_penalty * max(stock_lost, 0)
+
+        if self.cfg.approach_reward and self._prev_obs is not None:
+            # Full obs layout: self_x=0, opp_x=12
+            if obs.shape[0] >= 13:
+                prev_dist = abs(self._prev_obs[0] - self._prev_obs[12])
+                cur_dist = abs(obs[0] - obs[12])
+                dense_r += self.cfg.approach_scale * max(prev_dist - cur_dist, 0)
+
+        dense_r += self.cfg.time_alive_scale
+
+        self._prev_damage = cur_damage
+        self._prev_stocks = cur_stocks
+        self._prev_obs = obs.copy()
+
+        return obs, dense_r, term, trunc, info
+
+
+# -----------------------------------------------------------------------
+# 6.3 FrameStack
+# -----------------------------------------------------------------------
+
+class FrameStack(gym.Wrapper):
+    """Stack last K observations along the observation dimension.
+
+    On reset, the initial observation is duplicated K times.
+    On step, the new obs replaces the oldest in the deque.
+
+    Useful for non-recurrent models (PPO-MLP) that need explicit
+    history to detect velocity changes and recent events.
+    """
+
+    def __init__(self, env: gym.Env, k: int = 4) -> None:
+        super().__init__(env)
+        self.k = k
+        obs_dim = env.observation_space.shape[0]
+        self._frames: deque[np.ndarray] = deque(maxlen=k)
+        self.observation_space = spaces.Box(
+            low=-np.inf, high=np.inf,
+            shape=(obs_dim * k,), dtype=np.float32,
+        )
+
+    def reset(self, **kwargs):
+        obs, info = super().reset(**kwargs)
+        for _ in range(self.k):
+            self._frames.append(obs)
+        return self._get_stacked(), info
+
+    def step(self, action):
+        obs, reward, term, trunc, info = super().step(action)
+        self._frames.append(obs)
+        return self._get_stacked(), reward, term, trunc, info
+
+    def _get_stacked(self) -> np.ndarray:
+        return np.concatenate(list(self._frames), axis=0)
+
+
+# -----------------------------------------------------------------------
+# 6.4 FrameSkip
+# -----------------------------------------------------------------------
+
+class FrameSkip(gym.Wrapper):
+    """Execute the same action for N consecutive steps.
+
+    Returns the final observation and cumulative reward.
+    Reduces episode length and decision horizon by N.
+    """
+
+    def __init__(self, env: gym.Env, n: int = 4) -> None:
+        super().__init__(env)
+        self.n = n
+
+    def step(self, action):
+        total_reward = 0.0
+        obs = None
+        info = {}
+        for _ in range(self.n):
+            obs, reward, term, trunc, info = super().step(action)
+            total_reward += reward
+            if term or trunc:
+                break
+        return obs, total_reward, term, trunc, info
+
+
+# -----------------------------------------------------------------------
+# 6.5 AutoReset
+# -----------------------------------------------------------------------
+
+class AutoReset(gym.Wrapper):
+    """Auto-reset the environment on termination or truncation.
+
+    On termination/truncation, resets internally and returns the
+    first observation of the new episode. The terminal observation
+    is saved in info["final_obs"].
+
+    Required by vectorized training (SB3 SyncVectorEnv, CleanRL).
+    """
+
+    def step(self, action):
+        obs, reward, term, trunc, info = super().step(action)
+        if term or trunc:
+            info["final_obs"] = obs.copy() if obs is not None else None
+            info["final_info"] = {k: v for k, v in info.items()
+                                  if k not in ("final_obs", "final_info")}
+            obs, reset_info = super().reset()
+            info["reset_info"] = reset_info
+        return obs, reward, term, trunc, info
+
+
+# -----------------------------------------------------------------------
+# 6.6 RelativeObs
+# -----------------------------------------------------------------------
+
+class RelativeObs(gym.ObservationWrapper):
+    """Replace absolute opponent coordinates with relative coordinates.
+
+    For 1v1 full obs (53 dims), the opponent's x,y are replaced
+    with (opp_x - self_x, opp_y - self_y). Stage bounds are kept
+    absolute because they define the coordinate system.
+
+    Translation-invariant: the model doesn't overfit to spawn positions.
+    """
+
+    def __init__(self, env: gym.Env) -> None:
+        super().__init__(env)
+
+    def observation(self, obs: np.ndarray) -> np.ndarray:
+        rel = obs.copy()
+        if obs.shape[0] >= 14:  # full obs has self (0-11) + opponent (12-23)
+            rel[12] = obs[12] - obs[0]  # opp_x relative to self_x
+            rel[13] = obs[13] - obs[1]  # opp_y relative to self_y
+        return rel
+
+
+# -----------------------------------------------------------------------
+# 6.7 OneHotAction
+# -----------------------------------------------------------------------
+
+class OneHotAction(gym.ObservationWrapper):
+    """One-hot encode the action enum field in observations.
+
+    The `action` field (integer 0-9) is categorical but treated as
+    continuous by neural nets. This wrapper replaces it with a
+    10-dim one-hot vector per entity.
+
+    For 1v1 full obs: 53 dims -> 71 dims (+9 per entity, 2 entities).
+    For 1v1 minimal obs: 22 dims -> 40 dims.
+    """
+
+    N_ACTIONS = 10
+
+    def __init__(self, env: gym.Env) -> None:
+        super().__init__(env)
+        old_dim = env.observation_space.shape[0]
+        # Detect number of entities from obs layout
+        # minimal: 11 per entity, full: 12 per entity
+        if old_dim >= 53:  # full obs with stage/sensors
+            n_entities = 2
+            action_idx = 6   # action index within each entity block
+            entity_size = 12
+        elif old_dim >= 22:  # minimal obs
+            n_entities = 2
+            action_idx = 6
+            entity_size = 11
+        else:
+            n_entities = 1
+            action_idx = 6
+            entity_size = old_dim
+
+        new_dim = old_dim + n_entities * (self.N_ACTIONS - 1)
+        self.observation_space = spaces.Box(
+            low=-np.inf, high=np.inf, shape=(new_dim,), dtype=np.float32,
+        )
+        self._entity_size = entity_size
+        self._action_idx = action_idx
+        self._n_entities = n_entities
+
+    def observation(self, obs: np.ndarray) -> np.ndarray:
+        parts = []
+        for e in range(self._n_entities):
+            start = e * self._entity_size
+            action_pos = start + self._action_idx
+            # Everything before the action field
+            if e == 0:
+                parts.append(obs[:action_pos])
+            else:
+                parts.append(obs[start:action_pos])
+            # One-hot the action
+            onehot = np.zeros(self.N_ACTIONS, dtype=np.float32)
+            action_int = int(round(obs[action_pos]))
+            onehot[np.clip(action_int, 0, self.N_ACTIONS - 1)] = 1.0
+            parts.append(onehot)
+            # Everything after the action field until next entity
+            end = start + self._entity_size
+            parts.append(obs[action_pos + 1:end])
+
+        # Remainder (stage, sensors, etc.)
+        remainder_start = self._n_entities * self._entity_size
+        if remainder_start < len(obs):
+            parts.append(obs[remainder_start:])
+
+        return np.concatenate(parts)
