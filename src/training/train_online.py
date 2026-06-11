@@ -1,0 +1,813 @@
+"""
+Online RL fine-tuning loop: BC policy plays against opponent, improves via policy gradient.
+
+Starts from a BC-initialized policy and closes the feedback loop:
+  1. Deploy policy as player 0 in SmeshLite
+  2. Collect episodes against opponent (e.g. Smesh Bot)
+  3. Compute returns and advantages
+  4. Update policy with REINFORCE or simple actor-critic
+  5. Evaluate win rate
+  6. Repeat
+
+Two algorithms:
+  - "reinforce": REINFORCE with running-mean baseline (simplest)
+  - "a2c": Actor-Critic with a learned value head (more stable)
+
+Usage:
+    # REINFORCE fine-tuning from BC checkpoint
+    python -m src.training.train_online \\
+        --bc-checkpoint checkpoints/direct_bc_mlp.pt \\
+        --opponent "Smesh Bot" \\
+        --algorithm reinforce \\
+        --iterations 50
+
+    # A2C fine-tuning
+    python -m src.training.train_online \\
+        --bc-checkpoint checkpoints/direct_bc_mlp.pt \\
+        --opponent "Smesh Bot" \\
+        --algorithm a2c \\
+        --iterations 50
+
+    # Train from scratch (no BC init)
+    python -m src.training.train_online \\
+        --opponent "Random Bot" \\
+        --algorithm reinforce \\
+        --iterations 100
+"""
+from __future__ import annotations
+
+import argparse
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch.distributions import Bernoulli
+
+from smeshlite.env import SmeshLiteEnv
+from src.baselines import DirectBCPolicyMLP, DirectBCPolicyGRU
+from src.wrappers import NormalizeObs, DenseReward
+
+
+# =========================================================================
+# Episode buffer
+# =========================================================================
+
+# ctx:annotate EpisodeBuffer
+class EpisodeBuffer:
+    """Stores a single episode trajectory for policy gradient."""
+
+    def __init__(self):
+        self.obs: list[np.ndarray] = []
+        self.actions: list[np.ndarray] = []  # binary (4,)
+        self.log_probs: list[torch.Tensor] = []
+        self.rewards: list[float] = []
+        self.values: list[torch.Tensor] = []  # for A2C
+        self.masks: list[np.ndarray] = []  # action masks (4,)
+
+    def push(self, obs, action, log_prob, reward, value=None, mask=None):
+        self.obs.append(obs)
+        self.actions.append(action)
+        self.log_probs.append(log_prob)
+        self.rewards.append(reward)
+        if value is not None:
+            self.values.append(value)
+        if mask is not None:
+            self.masks.append(mask)
+
+    def __len__(self):
+        return len(self.obs)
+
+    def compute_returns(self, gamma: float = 0.99) -> torch.Tensor:
+        """Compute discounted returns G_t = sum_{k=t}^{T} gamma^{k-t} * r_k."""
+        T = len(self.rewards)
+        returns = np.zeros(T, dtype=np.float32)
+        G = 0.0
+        for t in reversed(range(T)):
+            G = self.rewards[t] + gamma * G
+            returns[t] = G
+        return torch.from_numpy(returns)
+
+    def compute_advantages(self, gamma: float = 0.99, lam: float = 0.95) -> torch.Tensor:
+        """Compute GAE advantages (requires values)."""
+        T = len(self.rewards)
+        if not self.values or len(self.values) != T:
+            # Fall back to returns as advantages if values don't match
+            return self.compute_returns(gamma=gamma)
+        advantages = np.zeros(T, dtype=np.float32)
+        last_gae = 0.0
+        for t in reversed(range(T)):
+            next_value = 0.0  # terminal value
+            delta = self.rewards[t] + gamma * next_value - self.values[t].item()
+            last_gae = delta + gamma * lam * last_gae
+            advantages[t] = last_gae
+        return torch.from_numpy(advantages)
+
+
+# =========================================================================
+# Policy wrapper with sampling
+# =========================================================================
+
+# ctx:annotate PolicyWrapper
+class PolicyWrapper:
+    """Wraps a policy model for action sampling and log-prob computation."""
+
+    def __init__(self, model: nn.Module, mode: str = "mlp", device: str = "cpu"):
+        self.model = model
+        self.mode = mode
+        self.device = device
+        self._gru_hidden = None
+
+    def select_action(self, obs: np.ndarray, explore: bool = True):
+        """
+        Select action given observation.
+
+        Args:
+            obs: (obs_dim,) numpy array
+            explore: If True, sample from Bernoulli; if False, use argmax
+
+        Returns:
+            action: (4,) binary numpy array
+            log_prob: scalar tensor (sum of log probs per button)
+            value: scalar tensor (if value head available, else None)
+        """
+        obs_t = torch.from_numpy(obs).float().unsqueeze(0).to(self.device)
+
+        with torch.set_grad_enabled(explore):
+            if self.mode == "mlp":
+                logits = self.model(obs_t)[0]  # (4,)
+            else:
+                logits, self._gru_hidden = self.model(obs_t.unsqueeze(0), self._gru_hidden)
+                logits = logits[0, 0]  # (4,)
+
+        probs = torch.sigmoid(logits)
+
+        if explore:
+            dist = Bernoulli(probs)
+            action = dist.sample()  # (4,) binary
+            log_prob = dist.log_prob(action).sum()
+        else:
+            action = (probs > 0.5).float()
+            # log_prob for evaluation not needed, return 0
+            log_prob = torch.tensor(0.0, device=self.device)
+
+        value = None
+        if hasattr(self.model, 'value_head') and self.model.value_head is not None:
+            with torch.no_grad():
+                value = self.model.value_head(obs_t)[0]
+
+        return action.cpu().numpy().astype(np.int8), log_prob, value
+
+    def reset_hidden(self):
+        self._gru_hidden = None
+
+
+# =========================================================================
+# Value head (for A2C)
+# =========================================================================
+
+# ctx:annotate ValueHead
+class ValueHead(nn.Module):
+    """Simple value head: obs -> scalar state value."""
+
+    def __init__(self, obs_dim: int = 53, hidden_dim: int = 64):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(obs_dim, hidden_dim),
+            nn.GELU(),
+            nn.Linear(hidden_dim, 1),
+        )
+
+    def forward(self, obs: torch.Tensor) -> torch.Tensor:
+        return self.net(obs).squeeze(-1)
+
+
+# =========================================================================
+# Composable policy + value model
+# =========================================================================
+
+# ctx:annotate PolicyValueModel
+class PolicyValueModel(nn.Module):
+    """Policy + value heads sharing an encoder or raw obs input."""
+
+    def __init__(self, policy: nn.Module, value_head: ValueHead | None = None):
+        super().__init__()
+        self.policy = policy
+        self.value_head = value_head
+
+    def forward(self, obs: torch.Tensor):
+        logits = self.policy(obs)
+        value = self.value_head(obs) if self.value_head is not None else None
+        return logits, value
+
+
+# =========================================================================
+# Training functions
+# =========================================================================
+
+def collect_episodes(
+    env: gym.Env,
+    policy: PolicyWrapper,
+    n_episodes: int = 10,
+    obs_normalizer: NormalizeObs | None = None,
+    explore: bool = True,
+    gamma: float = 0.99,
+) -> list[EpisodeBuffer]:
+    """Collect episodes by running the policy in the environment."""
+    episodes = []
+
+    for _ in range(n_episodes):
+        buf = EpisodeBuffer()
+        obs, info = env.reset()
+        policy.reset_hidden()
+
+        done = False
+        while not done:
+            # Normalize obs if we have a normalizer
+            if obs_normalizer is not None:
+                norm_obs = obs_normalizer.normalize(obs)
+            else:
+                norm_obs = obs
+
+            action, log_prob, value = policy.select_action(norm_obs, explore=explore)
+            # env expects (4,) for single mode
+            step_action = action.astype(np.int8)
+
+            obs_next, reward, terminated, truncated, info = env.step(step_action)
+
+            # Get action mask from info
+            masks = info.get("action_masks", [[True]*4]*2)
+            p0_mask = np.array(masks[0], dtype=np.float32) if len(masks) > 0 else np.ones(4)
+
+            buf.push(norm_obs.copy(), action, log_prob, reward, value, p0_mask)
+
+            obs = obs_next
+            done = terminated or truncated
+
+        episodes.append(buf)
+
+    return episodes
+
+
+def train_reinforce(
+    policy: PolicyWrapper,
+    optimizer: torch.optim.Optimizer,
+    episodes: list[EpisodeBuffer],
+    gamma: float = 0.99,
+    clip_grad: float = 1.0,
+    device: str = "cpu",
+) -> dict[str, float]:
+    """REINFORCE update with running-mean baseline.
+
+    Recomputes log probs from current policy to avoid stale gradients.
+    """
+    all_obs = []
+    all_actions = []
+    all_returns = []
+    total_reward = 0.0
+    total_steps = 0
+
+    for ep in episodes:
+        returns = ep.compute_returns(gamma=gamma)
+        for t in range(len(ep)):
+            all_obs.append(ep.obs[t])
+            all_actions.append(ep.actions[t])
+            all_returns.append(returns[t].item())
+        total_reward += sum(ep.rewards)
+        total_steps += len(ep)
+
+    if total_steps == 0:
+        return {"loss": 0, "mean_return": 0, "total_reward": 0, "total_steps": 0}
+
+    obs_t = torch.from_numpy(np.array(all_obs)).float().to(device)  # (T, obs_dim)
+    actions_t = torch.from_numpy(np.array(all_actions)).float().to(device)  # (T, 4)
+    returns_t = torch.tensor(all_returns, dtype=torch.float32, device=device)  # (T,)
+    baseline = returns_t.mean()
+    advantages = returns_t - baseline
+
+    # Recompute log probs from current policy
+    logits = policy.model(obs_t)  # (T, 4)
+    probs = torch.sigmoid(logits)
+    dist = torch.distributions.Bernoulli(probs)
+    log_probs = dist.log_prob(actions_t).sum(dim=-1)  # (T,)
+
+    loss = -(log_probs * advantages).mean()
+
+    optimizer.zero_grad()
+    loss.backward()
+    torch.nn.utils.clip_grad_norm_(policy.model.parameters(), clip_grad)
+    optimizer.step()
+
+    return {
+        "loss": loss.item(),
+        "mean_return": baseline.item(),
+        "total_reward": total_reward,
+        "total_steps": total_steps,
+    }
+
+
+def train_a2c(
+    policy_wrapper: PolicyWrapper,
+    model: PolicyValueModel,
+    optimizer: torch.optim.Optimizer,
+    episodes: list[EpisodeBuffer],
+    gamma: float = 0.99,
+    lam: float = 0.95,
+    value_coef: float = 0.5,
+    entropy_coef: float = 0.01,
+    clip_grad: float = 1.0,
+    device: str = "cpu",
+) -> dict[str, float]:
+    """Actor-Critic update with GAE advantages.
+
+    Recomputes policy and value from stored observations (avoids stale
+    computation graphs from the collection phase).
+    """
+    total_policy_loss = 0.0
+    total_value_loss = 0.0
+    total_entropy = 0.0
+    total_reward = 0.0
+    total_steps = 0
+    n_updates = 0
+
+    # Combine all episode data
+    all_obs = []
+    all_returns = []
+    all_actions = []
+    all_masks = []
+
+    for ep in episodes:
+        if len(ep) == 0:
+            continue
+        returns = ep.compute_returns(gamma=gamma)
+        for t in range(len(ep)):
+            all_obs.append(ep.obs[t])
+            all_returns.append(returns[t].item())
+            all_actions.append(ep.actions[t])
+            if ep.masks:
+                all_masks.append(ep.masks[t])
+        total_reward += sum(ep.rewards)
+        total_steps += len(ep)
+
+    if total_steps == 0:
+        return {"policy_loss": 0, "value_loss": 0, "entropy": 0, "total_reward": 0, "total_steps": 0}
+
+    # Batch recomputation
+    obs_t = torch.from_numpy(np.array(all_obs)).float().to(device)  # (T, obs_dim)
+    actions_t = torch.from_numpy(np.array(all_actions)).float().to(device)  # (T, 4)
+    returns_t = torch.tensor(all_returns, dtype=torch.float32, device=device)  # (T,)
+
+    # Forward pass
+    logits = model.policy(obs_t)  # (T, 4)
+    value = model.value_head(obs_t) if model.value_head is not None else torch.zeros(total_steps, device=device)
+
+    # Bernoulli log probs
+    probs = torch.sigmoid(logits)
+    dist = torch.distributions.Bernoulli(probs)
+    log_probs = dist.log_prob(actions_t).sum(dim=-1)  # (T,)
+    entropy = dist.entropy().sum(dim=-1).mean()  # scalar
+
+    # Advantages = returns - value baseline
+    advantages = returns_t - value.detach()
+    if advantages.std() > 1e-6:
+        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+
+    # Losses
+    policy_loss = -(log_probs * advantages).mean()
+    value_loss = F.mse_loss(value, returns_t)
+    total_loss = policy_loss + value_coef * value_loss - entropy_coef * entropy
+
+    optimizer.zero_grad()
+    total_loss.backward()
+    torch.nn.utils.clip_grad_norm_(model.parameters(), clip_grad)
+    optimizer.step()
+
+    return {
+        "policy_loss": policy_loss.item(),
+        "value_loss": value_loss.item(),
+        "entropy": entropy.item(),
+        "total_reward": total_reward,
+        "total_steps": total_steps,
+    }
+
+
+def evaluate_winrate(
+    env: gym.Env,
+    policy: PolicyWrapper,
+    n_matches: int = 10,
+    obs_normalizer: NormalizeObs | None = None,
+) -> dict[str, int | float]:
+    """Evaluate the policy by playing matches and counting wins."""
+    wins = 0
+    losses = 0
+    draws = 0
+    total_frames = 0
+
+    for _ in range(n_matches):
+        obs, info = env.reset()
+        policy.reset_hidden()
+        done = False
+
+        while not done:
+            if obs_normalizer is not None:
+                norm_obs = obs_normalizer.normalize(obs)
+            else:
+                norm_obs = obs
+
+            action, _, _ = policy.select_action(norm_obs, explore=False)
+            obs, reward, terminated, truncated, info = env.step(action.astype(np.int8))
+            total_frames += 1
+            done = terminated or truncated
+
+        winner = info.get("winner")
+        if winner == 0:
+            wins += 1
+        elif winner == 1:
+            losses += 1
+        else:
+            draws += 1
+
+    total = wins + losses + draws
+    return {
+        "wins": wins,
+        "losses": losses,
+        "draws": draws,
+        "win_rate": wins / max(total, 1),
+        "avg_frames": total_frames / max(n_matches, 1),
+    }
+
+
+# =========================================================================
+# Main training loop
+# =========================================================================
+
+# ctx:annotate train_online
+def train_online(
+    bc_checkpoint: str | None = None,
+    jepa_checkpoint: str | None = None,
+    opponent: str = "Smesh Bot",
+    algorithm: str = "reinforce",
+    policy_mode: str = "mlp",
+    iterations: int = 50,
+    episodes_per_iter: int = 10,
+    eval_interval: int = 5,
+    eval_matches: int = 5,
+    gamma: float = 0.99,
+    lam: float = 0.95,
+    lr: float = 1e-4,
+    value_coef: float = 0.5,
+    entropy_coef: float = 0.01,
+    hidden_dim: int = 128,
+    latent_dim: int = 64,
+    dense_reward: bool = True,
+    output_dir: str = "checkpoints/online",
+    device: str = "cpu",
+):
+    """Online RL fine-tuning loop with BC initialization."""
+    import gymnasium as gym
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Build environment
+    env = SmeshLiteEnv(
+        obs_mode="full",
+        action_mode="single",
+        render_mode="none",
+        opponent_brain=opponent,
+    )
+    if dense_reward:
+        env = DenseReward(env)
+
+    obs_dim = 53  # full mode
+
+    # Build or load policy
+    obs_mean = None
+    obs_std = None
+
+    if jepa_checkpoint:
+        # Load JEPA+BC policy (encoder + policy head)
+        from src.training.train_policy import load_jepa_encoder, PolicyHead, JEPABCPolicy
+        from src.models.jepa import SmeshEncoder
+
+        jckpt = torch.load(jepa_checkpoint, map_location=device, weights_only=False)
+        obs_mean = jckpt.get("obs_mean")
+        obs_std = jckpt.get("obs_std")
+        cfg = jckpt["encoder_config"]
+
+        # Build encoder
+        enc_state = jckpt.get("encoder_state_dict", {})
+        hidden_dim_enc = 128
+        if enc_state:
+            if cfg["mode"] == "mlp":
+                w = enc_state.get("net.0.weight")
+                if w is not None:
+                    hidden_dim_enc = w.shape[0]
+            else:
+                w = enc_state.get("gru.weight_ih_l0")
+                if w is not None:
+                    hidden_dim_enc = w.shape[0] // 3
+
+        encoder = SmeshEncoder(
+            obs_dim=cfg["obs_dim"],
+            latent_dim=cfg["latent_dim"],
+            hidden_dim=hidden_dim_enc,
+            mode=cfg["mode"],
+            history_len=cfg["history_len"],
+        ).to(device)
+        if enc_state:
+            encoder.load_state_dict(enc_state)
+
+        # Build policy head
+        policy_head = PolicyHead(latent_dim=cfg["latent_dim"]).to(device)
+        policy_state = jckpt.get("policy_state_dict", {})
+        if policy_state:
+            policy_head.load_state_dict(policy_state)
+
+        # JEPABCPolicy wrapper that exposes forward(obs) -> logits
+        # For online RL, we need a flat model that takes obs and returns (4,) logits
+        # We'll use a custom wrapper that encodes obs then runs policy head
+        class JEPAOnlinePolicy(nn.Module):
+            """Flat policy interface for online RL: obs -> (4,) logits."""
+            def __init__(self, encoder, policy_head):
+                super().__init__()
+                self.encoder = encoder
+                self.policy_head = policy_head
+                self._hidden = None
+
+            def forward(self, obs):
+                """obs: (B, obs_dim) -> logits (B, 4)"""
+                if obs.dim() == 2:
+                    # Encode each obs independently for online RL (no sequence)
+                    # Use GRU hidden state for temporal context
+                    if self.encoder.mode == "gru":
+                        z, self._hidden = self.encoder(obs.unsqueeze(1), self._hidden)
+                    else:
+                        z, _ = self.encoder(obs)
+                else:
+                    z, _ = self.encoder(obs)
+                return self.policy_head(z)
+
+            def reset_hidden(self):
+                self._hidden = None
+
+        model = JEPAOnlinePolicy(encoder, policy_head)
+        policy_mode = cfg["mode"]  # use encoder mode for PolicyWrapper
+        print(f"Loaded JEPA+BC checkpoint: {jepa_checkpoint}")
+        print(f"  encoder: mode={cfg['mode']}, latent_dim={cfg['latent_dim']}")
+        print(f"  obs_mean: {'loaded' if obs_mean is not None else 'none'}")
+
+    elif policy_mode == "mlp":
+        if bc_checkpoint:
+            ckpt = torch.load(bc_checkpoint, map_location=device, weights_only=False)
+            model = DirectBCPolicyMLP(obs_dim=ckpt.get("obs_dim", obs_dim), hidden_dim=ckpt.get("hidden_dim", hidden_dim))
+            model.load_state_dict(ckpt["model_state_dict"])
+            obs_mean = ckpt.get("obs_mean")
+            obs_std = ckpt.get("obs_std")
+            print(f"Loaded BC checkpoint: {bc_checkpoint}")
+        else:
+            model = DirectBCPolicyMLP(obs_dim=obs_dim, hidden_dim=hidden_dim)
+            print("Training from scratch (no BC init)")
+    else:
+        if bc_checkpoint:
+            ckpt = torch.load(bc_checkpoint, map_location=device, weights_only=False)
+            model = DirectBCPolicyGRU(
+                obs_dim=ckpt.get("obs_dim", obs_dim),
+                hidden_dim=ckpt.get("hidden_dim", hidden_dim),
+                latent_dim=ckpt.get("latent_dim", latent_dim),
+            )
+            model.load_state_dict(ckpt["model_state_dict"])
+            obs_mean = ckpt.get("obs_mean")
+            obs_std = ckpt.get("obs_std")
+            print(f"Loaded BC checkpoint: {bc_checkpoint}")
+        else:
+            model = DirectBCPolicyGRU(obs_dim=obs_dim, hidden_dim=hidden_dim, latent_dim=latent_dim)
+            print("Training from scratch (no BC init)")
+
+    model = model.to(device)
+
+    # Add value head for A2C
+    value_head = None
+    if algorithm == "a2c":
+        value_head = ValueHead(obs_dim=obs_dim, hidden_dim=64).to(device)
+        print("Added value head for A2C")
+
+    # Build composite model for optimizer
+    all_params = list(model.parameters())
+    if value_head is not None:
+        all_params += list(value_head.parameters())
+
+    model_with_value = PolicyValueModel(model, value_head)
+    optimizer = torch.optim.AdamW(all_params, lr=lr, weight_decay=1e-4)
+
+    # Build obs normalizer
+    obs_normalizer = None
+    if obs_mean is not None and obs_std is not None:
+        obs_normalizer = NormalizeObs.__new__(NormalizeObs)
+        obs_normalizer._mean = torch.from_numpy(obs_mean).float() if isinstance(obs_mean, np.ndarray) else torch.from_numpy(obs_mean).float()
+        obs_normalizer._std = torch.from_numpy(obs_std).float() if isinstance(obs_std, np.ndarray) else torch.from_numpy(obs_std).float()
+        obs_normalizer._count = 1  # frozen
+        obs_normalizer._frozen = True
+        print(f"Using obs normalization from BC checkpoint")
+        # Patch normalize method
+        obs_normalizer.normalize = lambda o: (o - obs_normalizer._mean.numpy()) / (obs_normalizer._std.numpy() + 1e-8)
+
+    policy_wrapper = PolicyWrapper(model, mode=policy_mode, device=device)
+
+    print(f"\nStarting online training:")
+    print(f"  algorithm={algorithm}, opponent={opponent!r}, policy={policy_mode}")
+    print(f"  iterations={iterations}, episodes_per_iter={episodes_per_iter}")
+    print(f"  params={sum(p.numel() for p in all_params):,}")
+
+    best_win_rate = 0.0
+    t_start = time.time()
+
+    for it in range(1, iterations + 1):
+        it_start = time.time()
+
+        # Collect episodes
+        model.train()
+        if value_head is not None:
+            value_head.train()
+
+        episodes = collect_episodes(
+            env, policy_wrapper,
+            n_episodes=episodes_per_iter,
+            obs_normalizer=obs_normalizer,
+            explore=True,
+            gamma=gamma,
+        )
+
+        # Update policy
+        if algorithm == "reinforce":
+            stats = train_reinforce(policy_wrapper, optimizer, episodes, gamma=gamma)
+        else:
+            stats = train_a2c(
+                policy_wrapper, model_with_value, optimizer, episodes,
+                gamma=gamma, lam=lam, value_coef=value_coef, entropy_coef=entropy_coef,
+            )
+
+        collect_time = time.time() - it_start
+
+        # Evaluate
+        if it % eval_interval == 0 or it == iterations:
+            model.eval()
+            if value_head is not None:
+                value_head.eval()
+
+            eval_stats = evaluate_winrate(
+                env, policy_wrapper,
+                n_matches=eval_matches,
+                obs_normalizer=obs_normalizer,
+            )
+            win_rate = eval_stats["win_rate"]
+
+            improved = ""
+            if win_rate > best_win_rate:
+                best_win_rate = win_rate
+                improved = " *best*"
+
+                # Save checkpoint
+                ckpt_data = {
+                    "model_state_dict": model.state_dict(),
+                    "obs_dim": obs_dim,
+                    "hidden_dim": hidden_dim,
+                    "latent_dim": latent_dim,
+                    "mode": policy_mode,
+                    "iteration": it,
+                    "win_rate": win_rate,
+                    "algorithm": algorithm,
+                    "opponent": opponent,
+                }
+                if obs_mean is not None:
+                    ckpt_data["obs_mean"] = obs_mean
+                    ckpt_data["obs_std"] = obs_std
+                if value_head is not None:
+                    ckpt_data["value_head_state_dict"] = value_head.state_dict()
+
+                torch.save(ckpt_data, output_dir / "best.pt")
+
+            elapsed = time.time() - t_start
+            print(
+                f"  Iter {it}/{iterations} ({collect_time:.1f}s): "
+                f"loss={stats.get('loss', stats.get('policy_loss', 0)):.4f}  "
+                f"reward={stats['total_reward']:.1f}  "
+                f"steps={stats['total_steps']}  "
+                f"win_rate={win_rate:.0%}{improved}  "
+                f"total={elapsed:.0f}s"
+            )
+        else:
+            elapsed = time.time() - t_start
+            print(
+                f"  Iter {it}/{iterations} ({collect_time:.1f}s): "
+                f"loss={stats.get('loss', stats.get('policy_loss', 0)):.4f}  "
+                f"reward={stats['total_reward']:.1f}  "
+                f"steps={stats['total_steps']}  "
+                f"total={elapsed:.0f}s"
+            )
+
+    # Final evaluation
+    model.eval()
+    if value_head is not None:
+        value_head.eval()
+    final_stats = evaluate_winrate(
+        env, policy_wrapper,
+        n_matches=20,
+        obs_normalizer=obs_normalizer,
+    )
+
+    # Save final checkpoint
+    ckpt_data = {
+        "model_state_dict": model.state_dict(),
+        "obs_dim": obs_dim,
+        "hidden_dim": hidden_dim,
+        "latent_dim": latent_dim,
+        "mode": policy_mode,
+        "iteration": iterations,
+        "win_rate": final_stats["win_rate"],
+        "algorithm": algorithm,
+        "opponent": opponent,
+        "jepa_checkpoint": jepa_checkpoint,
+    }
+    if obs_mean is not None:
+        ckpt_data["obs_mean"] = obs_mean
+        ckpt_data["obs_std"] = obs_std
+    if value_head is not None:
+        ckpt_data["value_head_state_dict"] = value_head.state_dict()
+    torch.save(ckpt_data, output_dir / "final.pt")
+
+    print(f"\nTraining complete!")
+    print(f"  Final: {final_stats['wins']}/{final_stats['wins']+final_stats['losses']+final_stats['draws']} wins "
+          f"({final_stats['win_rate']:.0%} win rate)")
+    print(f"  Best win rate: {best_win_rate:.0%}")
+    print(f"  Checkpoints: {output_dir}")
+
+    env.close()
+    return model
+
+
+# =========================================================================
+# CLI
+# =========================================================================
+
+def main():
+    parser = argparse.ArgumentParser(description="Online RL fine-tuning from BC policy")
+    parser.add_argument("--bc-checkpoint", type=str, default=None,
+                        help="BC checkpoint to initialize from (optional)")
+    parser.add_argument("--jepa-checkpoint", type=str, default=None,
+                        help="JEPA+BC checkpoint to initialize from (optional, overrides --bc-checkpoint)")
+    parser.add_argument("--opponent", type=str, default="Smesh Bot",
+                        help="Opponent brain name (default: Smesh Bot)")
+    parser.add_argument("--algorithm", choices=["reinforce", "a2c"], default="reinforce",
+                        help="RL algorithm (default: reinforce)")
+    parser.add_argument("--policy-mode", choices=["mlp", "gru"], default="mlp",
+                        help="Policy architecture (default: mlp)")
+    parser.add_argument("--iterations", type=int, default=50,
+                        help="Number of training iterations (default: 50)")
+    parser.add_argument("--episodes-per-iter", type=int, default=10,
+                        help="Episodes to collect per iteration (default: 10)")
+    parser.add_argument("--eval-interval", type=int, default=5,
+                        help="Evaluate every N iterations (default: 5)")
+    parser.add_argument("--eval-matches", type=int, default=5,
+                        help="Matches per evaluation (default: 5)")
+    parser.add_argument("--gamma", type=float, default=0.99)
+    parser.add_argument("--lam", type=float, default=0.95,
+                        help="GAE lambda for A2C (default: 0.95)")
+    parser.add_argument("--lr", type=float, default=1e-4)
+    parser.add_argument("--value-coef", type=float, default=0.5)
+    parser.add_argument("--entropy-coef", type=float, default=0.01)
+    parser.add_argument("--hidden-dim", type=int, default=128)
+    parser.add_argument("--latent-dim", type=int, default=64)
+    parser.add_argument("--no-dense-reward", action="store_true",
+                        help="Disable DenseReward wrapper (use sparse env reward)")
+    parser.add_argument("--output-dir", default="checkpoints/online")
+    parser.add_argument("--device", default="cpu")
+    args = parser.parse_args()
+
+    train_online(
+        bc_checkpoint=args.bc_checkpoint,
+        jepa_checkpoint=args.jepa_checkpoint,
+        opponent=args.opponent,
+        algorithm=args.algorithm,
+        policy_mode=args.policy_mode,
+        iterations=args.iterations,
+        episodes_per_iter=args.episodes_per_iter,
+        eval_interval=args.eval_interval,
+        eval_matches=args.eval_matches,
+        gamma=args.gamma,
+        lam=args.lam,
+        lr=args.lr,
+        value_coef=args.value_coef,
+        entropy_coef=args.entropy_coef,
+        hidden_dim=args.hidden_dim,
+        latent_dim=args.latent_dim,
+        dense_reward=not args.no_dense_reward,
+        output_dir=args.output_dir,
+        device=args.device,
+    )
+
+
+if __name__ == "__main__":
+    main()

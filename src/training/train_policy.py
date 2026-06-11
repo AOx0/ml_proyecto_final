@@ -40,6 +40,7 @@ from src.models.jepa import SmeshJEPA, SmeshEncoder
 from src.models.dataset import SmeshTrajectoryDataset
 
 
+# ctx:annotate PolicyHead
 class PolicyHead(nn.Module):
     """
     Policy head on top of JEPA latent.
@@ -78,15 +79,56 @@ class ValueHead(nn.Module):
 
 
 class JEPABCPolicy(nn.Module):
-    """Combined frozen encoder + trainable policy head for behavior cloning."""
+    """Combined encoder + trainable policy head for behavior cloning.
 
-    def __init__(self, encoder: SmeshEncoder, policy: PolicyHead):
+    By default the encoder is fully frozen. With unfreeze_last_n > 0,
+    the last N layers of the encoder are unfrozen for fine-tuning.
+    This allows the encoder to adapt its representations to be
+    policy-friendly while keeping early layers frozen as a perceptual
+    backbone.
+    """
+
+    def __init__(self, encoder: SmeshEncoder, policy: PolicyHead, unfreeze_last_n: int = 0):
         super().__init__()
         self.encoder = encoder
         self.policy = policy
-        # Freeze encoder
+        self._unfreeze_last_n = unfreeze_last_n
+
+        # Freeze all encoder params first
         for p in self.encoder.parameters():
             p.requires_grad = False
+
+        # Optionally unfreeze last N layers
+        if unfreeze_last_n > 0:
+            self._unfreeze_encoder_layers(unfreeze_last_n)
+
+    def _unfreeze_encoder_layers(self, n: int) -> None:
+        """Unfreeze the last n layers of the encoder."""
+        if self.encoder.mode == "mlp":
+            # net is nn.Sequential: [Linear, GELU, Linear, GELU, Linear]
+            total_layers = len(self.encoder.net)
+            for i in range(max(0, total_layers - n * 2), total_layers):
+                if hasattr(self.encoder.net[i], 'weight'):
+                    self.encoder.net[i].weight.requires_grad = True
+                    self.encoder.net[i].bias.requires_grad = True
+        elif self.encoder.mode == "gru":
+            # GRU has 1 layer + proj Linear
+            # Unfreeze proj layer and optionally GRU
+            if n >= 1:
+                for p in self.encoder.proj.parameters():
+                    p.requires_grad = True
+            if n >= 2:
+                for p in self.encoder.gru.parameters():
+                    p.requires_grad = True
+
+    def get_trainable_param_groups(self, encoder_lr: float = 1e-5, policy_lr: float = 1e-3):
+        """Return param groups with different LRs for encoder vs policy head."""
+        encoder_params = [p for p in self.encoder.parameters() if p.requires_grad]
+        policy_params = list(self.policy.parameters())
+        groups = [{"params": policy_params, "lr": policy_lr}]
+        if encoder_params:
+            groups.append({"params": encoder_params, "lr": encoder_lr})
+        return groups
 
     def forward(self, obs: torch.Tensor, hidden: torch.Tensor | None = None):
         """
@@ -102,6 +144,7 @@ class JEPABCPolicy(nn.Module):
         return logits, new_hidden
 
 
+# ctx:annotate load_jepa_encoder
 def load_jepa_encoder(checkpoint_path: str, device: str = "cpu") -> SmeshEncoder:
     """Load the encoder from a JEPA checkpoint."""
     ckpt = torch.load(checkpoint_path, map_location=device, weights_only=False)
@@ -134,6 +177,7 @@ def load_jepa_encoder(checkpoint_path: str, device: str = "cpu") -> SmeshEncoder
     return encoder
 
 
+# ctx:annotate train_bc
 def train_bc(
     data_path: str,
     jepa_path: str,
@@ -143,7 +187,11 @@ def train_bc(
     seq_len: int = 32,
     stride: int = 4,
     lr: float = 1e-3,
+    bc_target: str = "applied_actions",
+    bc_player: int = 0,
     device: str = "cpu",
+    unfreeze_last_n: int = 0,
+    encoder_lr: float = 1e-5,
 ) -> JEPABCPolicy:
     """Train policy head via behavior cloning on recorded data."""
 
@@ -151,7 +199,10 @@ def train_bc(
     encoder = load_jepa_encoder(jepa_path, device)
 
     # Load dataset
-    dataset = SmeshTrajectoryDataset(data_path, seq_len=seq_len, stride=stride)
+    dataset = SmeshTrajectoryDataset(
+        data_path, seq_len=seq_len, stride=stride,
+        bc_target=bc_target, bc_player=bc_player,
+    )
     obs_mean = dataset.obs_mean
     obs_std = dataset.obs_std
 
@@ -167,16 +218,23 @@ def train_bc(
 
     # Build policy
     policy = PolicyHead(latent_dim=encoder.latent_dim)
-    model = JEPABCPolicy(encoder, policy).to(device)
+    model = JEPABCPolicy(encoder, policy, unfreeze_last_n=unfreeze_last_n).to(device)
 
-    optimizer = torch.optim.AdamW(policy.parameters(), lr=lr, weight_decay=1e-4)
+    if unfreeze_last_n > 0:
+        optimizer = torch.optim.AdamW(
+            model.get_trainable_param_groups(encoder_lr=encoder_lr, policy_lr=lr),
+            weight_decay=1e-4,
+        )
+        n_enc_params = sum(p.numel() for p in encoder.parameters() if p.requires_grad)
+        print(f"Unfreezing last {unfreeze_last_n} encoder layers ({n_enc_params} params, lr={encoder_lr})")
+    else:
+        optimizer = torch.optim.AdamW(policy.parameters(), lr=lr, weight_decay=1e-4)
 
     # BC target: player 0's first 4 action buttons
     # In multi mode, actions are [p0_left, p0_right, p0_up, p0_attack,
     #                            p1_left, p1_right, p1_up, p1_attack]
     # We want to predict p0's actions from p0's perspective obs
     TARGET_ACTIONS = 4  # player 0 buttons
-
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -198,23 +256,21 @@ def train_bc(
 
             B, T, _ = obs_seq.shape
 
-            # Encode each timestep (GRU processes full sequence)
-            with torch.no_grad():
-                z_all, _ = model.encoder(obs_seq)  # (B, latent_dim) -- last timestep only
-                # For BC, we want per-timestep logits, so encode one by one
-                # Actually, let's use the sequence approach: encode all frames
-                # with the GRU, get hidden at each step
+            # Encode each timestep
+            # When unfreezing, we need gradients through the encoder
+            need_grad = unfreeze_last_n > 0
+            with torch.set_grad_enabled(need_grad):
                 if model.encoder.mode == "gru":
                     gru_out, _ = model.encoder.gru(obs_seq, None)
                     z_all = model.encoder.proj(gru_out)  # (B, T, latent_dim)
                 else:
-                    z_all = model.encoder.net(obs_seq)  # (B, T, latent_dim) via broadcast
+                    z_all = model.encoder.net(obs_seq)  # (B, T, latent_dim)
 
             # Predict actions from each latent
             logits = model.policy(z_all)  # (B, T, 4)
 
-            # Target: player 0 actions at each timestep
-            target = actions[:, :, :TARGET_ACTIONS]  # (B, T, 4)
+            # Target: BC player actions at each timestep
+            target = batch["bc_actions"].to(device)  # (B, T, 4)
 
             # BCE loss per button (independent Bernoulli)
             loss = F.binary_cross_entropy_with_logits(logits, target)
@@ -291,6 +347,14 @@ def main():
     parser.add_argument("--stride", type=int, default=4)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--bc-target", default="applied_actions", choices=["actions", "applied_actions"],
+                        help="Action field to clone (default: applied_actions)")
+    parser.add_argument("--bc-player", type=int, default=0, choices=[0, 1],
+                        help="Which player's actions to clone (default: 0)")
+    parser.add_argument("--unfreeze-last-n", type=int, default=0,
+                        help="Unfreeze last N encoder layers during BC (0=frozen, 1=proj, 2=proj+gru)")
+    parser.add_argument("--encoder-lr", type=float, default=1e-5,
+                        help="Learning rate for unfrozen encoder layers (default: 1e-5)")
     parser.add_argument("--total-timesteps", type=int, default=1_000_000, help="PPO total timesteps")
     args = parser.parse_args()
 
@@ -306,7 +370,11 @@ def main():
             seq_len=args.seq_len,
             stride=args.stride,
             lr=args.lr,
+            bc_target=args.bc_target,
+            bc_player=args.bc_player,
             device=args.device,
+            unfreeze_last_n=args.unfreeze_last_n,
+            encoder_lr=args.encoder_lr,
         )
     elif args.mode == "ppo":
         raise NotImplementedError(

@@ -32,6 +32,7 @@ import numpy as np
 # 6.1 NormalizeObs
 # -----------------------------------------------------------------------
 
+# ctx:annotate NormalizeObs
 class NormalizeObs(gym.ObservationWrapper):
     """Running mean/std normalization using Welford's online algorithm.
 
@@ -105,6 +106,7 @@ class RewardConfig:
     time_alive_scale: float = 0.0        # reward per step alive
 
 
+# ctx:annotate DenseReward
 class DenseReward(gym.Wrapper):
     """Replace sparse reward with dense reward computed from info dict events.
 
@@ -140,26 +142,28 @@ class DenseReward(gym.Wrapper):
         cur_stocks = info.get("stocks", self._prev_stocks)
         n = len(cur_damage) if cur_damage is not None else 2
 
+        # Compute dense reward from PLAYER 0's perspective only.
+        # In single mode, the env already returns reward from P0's view;
+        # in multi mode, we still shape from P0's view (use rewards_per_agent
+        # for multi-agent).
         dense_r = 0.0
-        for i in range(n):
-            # Damage dealt to opponents
-            for j in range(n):
-                if j == i:
-                    continue
-                if self._prev_damage is not None and cur_damage is not None:
-                    dmg_dealt = self._prev_damage[j] - cur_damage[j]
-                    dense_r += self.cfg.damage_dealt_scale * max(dmg_dealt, 0)
-                if self._prev_stocks is not None and cur_stocks is not None:
-                    stock_taken = self._prev_stocks[j] - cur_stocks[j]
-                    dense_r += self.cfg.ko_reward * max(stock_taken, 0)
+        if self._prev_damage is not None and cur_damage is not None:
+            # Damage dealt by P0 to opponents
+            for j in range(1, n):
+                dmg_dealt = cur_damage[j] - self._prev_damage[j]
+                dense_r += self.cfg.damage_dealt_scale * max(dmg_dealt, 0)
+            # Damage received by P0
+            dmg_received = cur_damage[0] - self._prev_damage[0]
+            dense_r += self.cfg.damage_received_scale * max(dmg_received, 0)
 
-            # Damage received / death
-            if self._prev_damage is not None and cur_damage is not None:
-                dmg_received = cur_damage[i] - self._prev_damage[i]
-                dense_r += self.cfg.damage_received_scale * max(dmg_received, 0)
-            if self._prev_stocks is not None and cur_stocks is not None:
-                stock_lost = self._prev_stocks[i] - cur_stocks[i]
-                dense_r += self.cfg.death_penalty * max(stock_lost, 0)
+        if self._prev_stocks is not None and cur_stocks is not None:
+            # KO dealt by P0
+            for j in range(1, n):
+                stock_taken = self._prev_stocks[j] - cur_stocks[j]
+                dense_r += self.cfg.ko_reward * max(stock_taken, 0)
+            # Deaths of P0
+            stock_lost = self._prev_stocks[0] - cur_stocks[0]
+            dense_r += self.cfg.death_penalty * max(stock_lost, 0)
 
         if self.cfg.approach_reward and self._prev_obs is not None:
             # Full obs layout: self_x=0, opp_x=12
@@ -181,6 +185,7 @@ class DenseReward(gym.Wrapper):
 # 6.3 FrameStack
 # -----------------------------------------------------------------------
 
+# ctx:annotate FrameStack
 class FrameStack(gym.Wrapper):
     """Stack last K observations along the observation dimension.
 
@@ -220,6 +225,7 @@ class FrameStack(gym.Wrapper):
 # 6.4 FrameSkip
 # -----------------------------------------------------------------------
 
+# ctx:annotate FrameSkip
 class FrameSkip(gym.Wrapper):
     """Execute the same action for N consecutive steps.
 
@@ -247,6 +253,7 @@ class FrameSkip(gym.Wrapper):
 # 6.5 AutoReset
 # -----------------------------------------------------------------------
 
+# ctx:annotate AutoReset
 class AutoReset(gym.Wrapper):
     """Auto-reset the environment on termination or truncation.
 
@@ -272,6 +279,7 @@ class AutoReset(gym.Wrapper):
 # 6.6 RelativeObs
 # -----------------------------------------------------------------------
 
+# ctx:annotate RelativeObs
 class RelativeObs(gym.ObservationWrapper):
     """Replace absolute opponent coordinates with relative coordinates.
 
@@ -297,6 +305,7 @@ class RelativeObs(gym.ObservationWrapper):
 # 6.7 OneHotAction
 # -----------------------------------------------------------------------
 
+# ctx:annotate OneHotAction
 class OneHotAction(gym.ObservationWrapper):
     """One-hot encode the action enum field in observations.
 

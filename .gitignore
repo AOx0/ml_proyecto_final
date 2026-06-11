@@ -1,8 +1,12 @@
+# Model checkpoints (large binary files)
+checkpoints/*.pt
+checkpoints/**/*.pt
+!checkpoints/.gitkeep
+
+# Data files
+data/*.h5
+
+# Python
 __pycache__/
 *.pyc
 .venv/
-*.egg-info/
-dist/
-build/
-.pytest_cache/
-*.h5

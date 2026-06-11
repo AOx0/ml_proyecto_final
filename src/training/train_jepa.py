@@ -24,6 +24,7 @@ from src.models.jepa import SmeshJEPA
 from src.models.dataset import SmeshTrajectoryDataset
 
 
+# ctx:annotate train_jepa
 def train_jepa(
     data_path: str,
     output_path: str,
@@ -40,6 +41,7 @@ def train_jepa(
     pred_weight: float = 1.0,
     vicreg_weight: float = 0.1,
     multi_step_weights: dict | None = None,
+    aux_weight: float = 0.0,
     log_interval: int = 100,
     save_interval: int = 10,
     device: str = "cpu",
@@ -78,6 +80,7 @@ def train_jepa(
         pred_weight=pred_weight,
         vicreg_weight=vicreg_weight,
         multi_step_weights=multi_step_weights,
+        aux_weight=aux_weight,
     ).to(device)
 
     params = model.count_parameters()
@@ -121,14 +124,19 @@ def train_jepa(
             epoch_loss += loss.item()
             epoch_pred += result["pred_loss"].item()
             epoch_vicreg += result["vicreg_loss"].item()
+            epoch_aux = result.get("aux_loss", 0.0)
+            if isinstance(epoch_aux, torch.Tensor):
+                epoch_aux = epoch_aux.item()
             n_batches += 1
             global_step += 1
 
             if global_step % log_interval == 0:
+                aux_str = f" aux={epoch_aux:.4f}" if aux_weight > 0 else ""
                 print(
                     f"  step {global_step}: loss={loss.item():.4f} "
                     f"pred={result['pred_loss'].item():.4f} "
-                    f"vicreg={result['vicreg_loss'].item():.4f} "
+                    f"vicreg={result['vicreg_loss'].item():.4f}"
+                    f"{aux_str} "
                     f"steps={result['pred_losses']}"
                 )
 
@@ -177,6 +185,7 @@ def _save_checkpoint(
             "history_len": model.encoder.history_len,
         },
         "action_dim": model.action_dim,
+        "aux_weight": model.aux_weight,
         "obs_mean": obs_mean,
         "obs_std": obs_std,
     }
@@ -202,6 +211,8 @@ def main():
     parser.add_argument("--vicreg-weight", type=float, default=0.1)
     parser.add_argument("--multi-step-weights", type=str, default=None,
                         help="JSON dict of step:weight, e.g. '{\"1\": 1.0, \"4\": 0.5, \"16\": 0.25}'")
+    parser.add_argument("--aux-weight", type=float, default=0.0,
+                        help="Weight for auxiliary action prediction loss (0=disabled, try 0.5-2.0)")
     parser.add_argument("--log-interval", type=int, default=100)
     parser.add_argument("--save-interval", type=int, default=10)
     parser.add_argument("--device", default="cpu")
@@ -230,6 +241,7 @@ def main():
         pred_weight=args.pred_weight,
         vicreg_weight=args.vicreg_weight,
         multi_step_weights=msw,
+        aux_weight=args.aux_weight,
         log_interval=args.log_interval,
         save_interval=args.save_interval,
         device=args.device,

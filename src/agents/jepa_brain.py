@@ -21,12 +21,15 @@ Or via brain registry (if placed in /agents)::
 """
 from __future__ import annotations
 
+from collections import deque
+
 import numpy as np
 import torch
 
 from smeshlite.core.brain import CharacterBrain, BrainContext, InputState, brain_context_to_full_obs
 
 
+# ctx:annotate JEPABrain
 class JEPABrain(CharacterBrain):
     """
     ML agent that uses a trained JEPA encoder + policy head.
@@ -34,6 +37,12 @@ class JEPABrain(CharacterBrain):
     The brain normalizes observations using the stored mean/std from
     the training checkpoint, encodes them with the JEPA encoder (GRU),
     and uses the policy head to select actions (4 independent buttons).
+
+    Supports frame stacking: when frame_stack > 1, the brain stacks
+    the last K observations into a single input. This provides
+    temporal context for non-recurrent (MLP) encoders that lack
+    internal state. For GRU encoders, frame stacking adds velocity
+    and acceleration cues on top of the recurrent hidden state.
     """
 
     BRAIN_NAME = "JEPA Agent"
@@ -43,15 +52,18 @@ class JEPABrain(CharacterBrain):
         checkpoint_path: str,
         device: str = "cpu",
         threshold: float = 0.0,
+        frame_stack: int = 1,
     ) -> None:
         """
         Args:
             checkpoint_path: path to a policy checkpoint (.pt file)
             device: torch device (default: cpu)
             threshold: logit threshold for action selection (0.0 = 50% probability)
+            frame_stack: number of frames to stack (1 = no stacking, 4 = stack last 4)
         """
         self._device = device
         self._threshold = threshold
+        self._frame_stack = frame_stack
 
         ckpt = torch.load(checkpoint_path, map_location=device, weights_only=False)
 
@@ -70,18 +82,36 @@ class JEPABrain(CharacterBrain):
         from src.training.train_policy import PolicyHead, JEPABCPolicy
 
         cfg = ckpt["encoder_config"]
-        # Derive hidden_dim from the checkpoint's encoder state dict
         enc_state = ckpt.get("encoder_state_dict", {})
         hidden_dim = self._infer_hidden_dim_from_state(cfg["mode"], enc_state)
 
+        # When frame stacking, the effective obs_dim increases
+        effective_obs_dim = cfg["obs_dim"] * frame_stack
+
         self._encoder = SmeshEncoder(
-            obs_dim=cfg["obs_dim"],
+            obs_dim=effective_obs_dim,
             latent_dim=cfg["latent_dim"],
             hidden_dim=hidden_dim,
             mode=cfg["mode"],
             history_len=cfg["history_len"],
         ).to(device)
         if enc_state:
+            # If frame stacking changed the obs_dim, we need to handle
+            # the input layer weight shape mismatch
+            if frame_stack > 1 and cfg["mode"] == "mlp":
+                # Expand input layer weights: repeat along obs dim
+                old_w = enc_state.get("net.0.weight")  # (h, obs_dim)
+                old_b = enc_state.get("net.0.bias")    # (h,)
+                if old_w is not None:
+                    # Stack K copies of the input weights, scaled
+                    new_w = torch.cat([old_w] * frame_stack, dim=1) / frame_stack
+                    enc_state["net.0.weight"] = new_w
+                    # Bias stays the same
+            elif frame_stack > 1 and cfg["mode"] == "gru":
+                old_w = enc_state.get("gru.weight_ih_l0")  # (3h, obs_dim)
+                if old_w is not None:
+                    new_w = torch.cat([old_w] * frame_stack, dim=1) / frame_stack
+                    enc_state["gru.weight_ih_l0"] = new_w
             self._encoder.load_state_dict(enc_state)
         self._encoder.eval()
 
@@ -95,9 +125,18 @@ class JEPABrain(CharacterBrain):
         # GRU hidden state (for recurrent encoding across frames)
         self._hidden: torch.Tensor | None = None
 
+        # Frame buffer for stacking
+        self._base_obs_dim = cfg["obs_dim"]
+        self._frame_buffer: deque[np.ndarray] | None = None
+        if frame_stack > 1:
+            from collections import deque
+            self._frame_buffer = deque(maxlen=frame_stack)
+
     def reset_hidden(self) -> None:
-        """Clear the GRU hidden state (call between episodes)."""
+        """Clear the GRU hidden state and frame buffer (call between episodes)."""
         self._hidden = None
+        if self._frame_buffer is not None:
+            self._frame_buffer.clear()
 
     @staticmethod
     def _infer_hidden_dim_from_state(mode: str, state_dict: dict) -> int:
@@ -130,6 +169,17 @@ class JEPABrain(CharacterBrain):
             obs_tensor = (obs_tensor - self._obs_mean) / self._obs_std
         else:
             obs_tensor = torch.from_numpy(obs_np).unsqueeze(0).to(self._device)
+
+        # Frame stacking
+        if self._frame_buffer is not None:
+            # Buffer stores normalized numpy arrays
+            self._frame_buffer.append(obs_tensor.squeeze(0).cpu().numpy())
+            if len(self._frame_buffer) < self._frame_stack:
+                # Pad with duplicates of current frame
+                while len(self._frame_buffer) < self._frame_stack:
+                    self._frame_buffer.appendleft(obs_tensor.squeeze(0).cpu().numpy())
+            stacked = np.concatenate(list(self._frame_buffer), axis=0)
+            obs_tensor = torch.from_numpy(stacked).unsqueeze(0).to(self._device)
 
         # Encode
         with torch.no_grad():

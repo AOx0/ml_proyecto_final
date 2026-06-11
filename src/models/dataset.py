@@ -20,6 +20,7 @@ except ImportError:
     h5py = None
 
 
+# ctx:annotate SmeshTrajectoryDataset
 class SmeshTrajectoryDataset(Dataset):
     """
     Load trajectory data from HDF5, yielding fixed-length sequences.
@@ -44,6 +45,8 @@ class SmeshTrajectoryDataset(Dataset):
         seq_len: int = 32,
         stride: int = 4,
         action_dim: int = 8,  # 2 players * 4 buttons (multi mode)
+        bc_target: str = "actions",  # "actions" or "applied_actions"
+        bc_player: int = 0,  # which player's actions to use as BC target (0 or 1)
     ) -> None:
         if h5py is None:
             raise ImportError("SmeshTrajectoryDataset requires h5py")
@@ -52,12 +55,19 @@ class SmeshTrajectoryDataset(Dataset):
         self.seq_len = seq_len
         self.stride = stride
         self.action_dim = action_dim
+        self.bc_target = bc_target
+        self.bc_player = bc_player
 
         with h5py.File(self.path, "r") as f:
             # Load and normalize obs
             self.obs = f["obs"][:].astype(np.float32)
             self.next_obs = f["next_obs"][:].astype(np.float32)
-            self.actions = f["actions"][:].astype(np.float32)
+
+            # Load action data: prefer applied_actions for BC if available
+            if bc_target == "applied_actions" and "applied_actions" in f:
+                self.actions = f["applied_actions"][:].astype(np.float32)
+            else:
+                self.actions = f["actions"][:].astype(np.float32)
 
             # Pad or trim actions to action_dim
             if self.actions.shape[1] < action_dim:
@@ -68,6 +78,11 @@ class SmeshTrajectoryDataset(Dataset):
                 self.actions = np.concatenate([self.actions, pad], axis=1)
             elif self.actions.shape[1] > action_dim:
                 self.actions = self.actions[:, :action_dim]
+
+            # Extract single-player BC target if requested
+            self._bc_slice = slice(0, 4)  # default: player 0 buttons
+            if bc_player == 1 and self.actions.shape[1] >= 8:
+                self._bc_slice = slice(4, 8)  # player 1 buttons
 
             self.rewards = f["rewards"][:].astype(np.float32)
             self.terminated = f["terminated"][:].astype(np.bool_)
@@ -112,15 +127,22 @@ class SmeshTrajectoryDataset(Dataset):
     def obs_dim(self) -> int:
         return self.obs.shape[1]
 
+    @property
+    def bc_action_dim(self) -> int:
+        """Number of action buttons for the BC target player."""
+        return 4  # always 4 buttons per player
+
     def __len__(self) -> int:
         return len(self._indices)
 
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
         start, end = self._indices[idx]
+        bc_actions = self.actions[start:end, self._bc_slice]  # (T, 4) per-player
         return {
             "obs_seq": torch.from_numpy(self.obs[start:end]),
             "next_obs": torch.from_numpy(self.next_obs[start:end]),
             "actions": torch.from_numpy(self.actions[start:end]),
+            "bc_actions": torch.from_numpy(bc_actions),  # (T, 4) BC target
             "rewards": torch.from_numpy(self.rewards[start:end]),
             "terminated": torch.from_numpy(self.terminated[start:end]),
         }

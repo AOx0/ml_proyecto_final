@@ -34,6 +34,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
+# ctx:annotate SmeshEncoder
 class SmeshEncoder(nn.Module):
     """
     Encode observation(s) into a latent vector.
@@ -97,6 +98,7 @@ class SmeshEncoder(nn.Module):
             return z, new_hidden
 
 
+# ctx:annotate SmeshTargetEncoder
 class SmeshTargetEncoder(nn.Module):
     """Target encoder with EMA updates. Same architecture as the online encoder."""
 
@@ -138,6 +140,7 @@ class SmeshTargetEncoder(nn.Module):
             p_t.data.mul_(momentum).add_(p_o.data, alpha=1.0 - momentum)
 
 
+# ctx:annotate SmeshPredictor
 class SmeshPredictor(nn.Module):
     """Predict next latent from current latent + actions (both players)."""
 
@@ -167,6 +170,7 @@ class SmeshPredictor(nn.Module):
         return self.net(torch.cat([z, action], dim=-1))
 
 
+# ctx:annotate VICRegLoss
 class VICRegLoss(nn.Module):
     """Variance-Invariance-Covariance regularization to prevent collapse.
 
@@ -205,12 +209,44 @@ class VICRegLoss(nn.Module):
         return self.var_weight * var_loss + self.cov_weight * cov_loss
 
 
+# ctx:annotate AuxiliaryHead
+class AuxiliaryHead(nn.Module):
+    """Auxiliary regression/classification head on top of JEPA encoder.
+
+    Trained jointly with the JEPA objective to prevent representation
+    collapse and anchor the encoder to preserve task-relevant distinctions.
+
+    Based on Yu et al. 2025 'No Unhealthy Representation Collapse' theorem:
+    if an auxiliary head can perfectly predict some function of observations,
+    then non-bisimilar observations cannot map to the same latent.
+
+    For SmeshLite: predicts player 0's 4 binary actions (BCE loss).
+    """
+
+    def __init__(self, latent_dim: int = 64, aux_dim: int = 4, hidden_dim: int = 64) -> None:
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(latent_dim, hidden_dim),
+            nn.GELU(),
+            nn.Linear(hidden_dim, aux_dim),
+        )
+
+    def forward(self, z: torch.Tensor) -> torch.Tensor:
+        """Returns (B, aux_dim) or (B, T, aux_dim) raw logits."""
+        return self.net(z)
+
+
+# ctx:annotate SmeshJEPA
 class SmeshJEPA(nn.Module):
     """Full JEPA training model for SmeshLite.
 
     Multi-step prediction: the predictor rolls out K steps ahead,
     predicting z_{t+k} from z_t and the sequence of actions a_t..a_{t+k-1}.
     Each step-k prediction is weighted by multi_step_weights[k].
+
+    Optional auxiliary head: predicts a function of observations (e.g.,
+    actions) from the latent to anchor the representation and prevent
+    collapse. Loss: L_total = L_pred + vicreg_w * L_vicreg + aux_w * L_aux.
     """
 
     def __init__(
@@ -225,6 +261,8 @@ class SmeshJEPA(nn.Module):
         pred_weight: float = 1.0,
         vicreg_weight: float = 0.1,
         multi_step_weights: dict | None = None,
+        aux_weight: float = 0.0,      # weight for auxiliary loss (0 = disabled)
+        aux_dim: int = 4,             # output dim of auxiliary head (P0 action buttons)
     ) -> None:
         super().__init__()
         self.encoder = SmeshEncoder(obs_dim, latent_dim, hidden_dim, encoder_mode, history_len)
@@ -237,6 +275,10 @@ class SmeshJEPA(nn.Module):
         # Multi-step prediction weights: {1: 1.0, 4: 0.5, 16: 0.25} by default
         self.multi_step_weights = multi_step_weights or {1: 1.0, 4: 0.5, 16: 0.25}
         self.action_dim = action_dim
+        self.aux_weight = aux_weight
+
+        # Auxiliary head (only active when aux_weight > 0)
+        self.aux_head = AuxiliaryHead(latent_dim, aux_dim, hidden_dim // 2) if aux_weight > 0 else None
 
     def forward(
         self,
@@ -302,15 +344,36 @@ class SmeshJEPA(nn.Module):
         # VICReg on the initial online encoding
         vicreg_loss = self.vicreg(z_0)
 
+        # Auxiliary loss (optional): predict task-relevant signal from latent
+        aux_loss = torch.tensor(0.0, device=obs_seq.device)
+        if self.aux_head is not None and self.aux_weight > 0:
+            # Encode all timesteps with online encoder for aux prediction
+            online_z_list = []
+            online_hidden = None
+            for t in range(T):
+                z_t, online_hidden = self.encoder(
+                    obs_seq[:, t, :].unsqueeze(1), hidden=online_hidden
+                )
+                if z_t.dim() == 3:
+                    z_t = z_t.squeeze(1)
+                online_z_list.append(z_t)
+            online_z_all = torch.stack(online_z_list, dim=1)  # (B, T, latent_dim)
+            aux_logits = self.aux_head(online_z_all)  # (B, T, aux_dim)
+            # Target: player 0's 4 buttons from the action sequence
+            aux_target = actions[:, :, :4]  # first 4 dims = P0 actions
+            aux_loss = F.binary_cross_entropy_with_logits(aux_logits, aux_target)
+
         total_loss = (
             self.pred_weight * weighted_pred_loss
             + self.vicreg_weight * vicreg_loss
+            + self.aux_weight * aux_loss
         )
 
         return {
             "loss": total_loss,
             "pred_loss": weighted_pred_loss,
             "vicreg_loss": vicreg_loss,
+            "aux_loss": aux_loss.item() if isinstance(aux_loss, torch.Tensor) and aux_loss.requires_grad else aux_loss,
             "pred_losses": {k: v.item() for k, v in pred_losses.items()},
         }
 
@@ -329,11 +392,14 @@ class SmeshJEPA(nn.Module):
 
     def count_parameters(self) -> dict[str, int]:
         """Count trainable parameters per component."""
-        return {
+        counts = {
             "encoder": sum(p.numel() for p in self.encoder.parameters()),
             "predictor": sum(p.numel() for p in self.predictor.parameters()),
             "target_encoder": sum(p.numel() for p in self.target_encoder.parameters()),
-            "total_trainable": sum(
-                p.numel() for p in self.parameters() if p.requires_grad
-            ),
         }
+        if self.aux_head is not None:
+            counts["aux_head"] = sum(p.numel() for p in self.aux_head.parameters())
+        counts["total_trainable"] = sum(
+            p.numel() for p in self.parameters() if p.requires_grad
+        )
+        return counts

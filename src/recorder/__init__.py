@@ -29,6 +29,7 @@ except ImportError:
     h5py = None  # will raise on construction
 
 
+# ctx:annotate TrajectoryRecorder
 class TrajectoryRecorder(gym.Wrapper):
     """
     Records transitions to HDF5 for offline training.
