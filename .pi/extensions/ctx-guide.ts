@@ -1,0 +1,1 @@
+/home/ae/.ai/agent/extensions/ctx-guide.ts
