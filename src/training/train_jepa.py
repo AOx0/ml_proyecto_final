@@ -1,0 +1,240 @@
+"""
+Train JEPA world model on SmeshLite trajectory data.
+
+Observations are normalized using stats from the HDF5 recording
+(Layer 7). The training loop never needs the live env -- it's fully
+offline.
+
+Usage:
+    python -m src.training.train_jepa \\
+        --data data/smeshbot_vs_smeshbot.h5 \\
+        --output checkpoints/jepa.pt \\
+        --epochs 100
+"""
+from __future__ import annotations
+
+import argparse
+import time
+from pathlib import Path
+
+import torch
+from torch.utils.data import DataLoader
+
+from src.models.jepa import SmeshJEPA
+from src.models.dataset import SmeshTrajectoryDataset
+
+
+def train_jepa(
+    data_path: str,
+    output_path: str,
+    epochs: int = 100,
+    batch_size: int = 64,
+    seq_len: int = 32,
+    stride: int = 4,
+    lr: float = 3e-4,
+    latent_dim: int = 64,
+    hidden_dim: int = 128,
+    encoder_mode: str = "gru",
+    history_len: int = 8,
+    ema_momentum: float = 0.996,
+    pred_weight: float = 1.0,
+    vicreg_weight: float = 0.1,
+    multi_step_weights: dict | None = None,
+    log_interval: int = 100,
+    save_interval: int = 10,
+    device: str = "cpu",
+) -> SmeshJEPA:
+    """
+    Train a JEPA world model on recorded SmeshLite trajectories.
+
+    Returns the trained model.
+    """
+    # Load dataset
+    dataset = SmeshTrajectoryDataset(data_path, seq_len=seq_len, stride=stride)
+    obs_dim = dataset.obs_dim
+    obs_mean = dataset.obs_mean
+    obs_std = dataset.obs_std
+
+    loader = DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=0,  # CPU-only, avoid shared memory overhead
+        pin_memory=False,
+    )
+
+    print(f"Dataset: {len(dataset)} sequences, obs_dim={obs_dim}")
+    print(f"Obs normalization: mean shape={obs_mean.shape if obs_mean is not None else None}")
+
+    # Build model
+    model = SmeshJEPA(
+        obs_dim=obs_dim,
+        action_dim=8,
+        latent_dim=latent_dim,
+        hidden_dim=hidden_dim,
+        encoder_mode=encoder_mode,
+        history_len=history_len,
+        ema_momentum=ema_momentum,
+        pred_weight=pred_weight,
+        vicreg_weight=vicreg_weight,
+        multi_step_weights=multi_step_weights,
+    ).to(device)
+
+    params = model.count_parameters()
+    print(f"Model parameters: {params}")
+
+    optimizer = torch.optim.AdamW(
+        filter(lambda p: p.requires_grad, model.parameters()),
+        lr=lr,
+        weight_decay=1e-4,
+    )
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    global_step = 0
+    best_loss = float("inf")
+
+    for epoch in range(1, epochs + 1):
+        model.train()
+        epoch_loss = 0.0
+        epoch_pred = 0.0
+        epoch_vicreg = 0.0
+        n_batches = 0
+        t0 = time.perf_counter()
+
+        for batch in loader:
+            obs_seq = batch["obs_seq"].to(device)       # (B, T, obs_dim)
+            actions = batch["actions"].to(device)        # (B, T, action_dim)
+
+            result = model(obs_seq, actions)
+            loss = result["loss"]
+
+            optimizer.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+
+            # EMA update target encoder
+            model.update_target_encoder()
+
+            epoch_loss += loss.item()
+            epoch_pred += result["pred_loss"].item()
+            epoch_vicreg += result["vicreg_loss"].item()
+            n_batches += 1
+            global_step += 1
+
+            if global_step % log_interval == 0:
+                print(
+                    f"  step {global_step}: loss={loss.item():.4f} "
+                    f"pred={result['pred_loss'].item():.4f} "
+                    f"vicreg={result['vicreg_loss'].item():.4f} "
+                    f"steps={result['pred_losses']}"
+                )
+
+        avg_loss = epoch_loss / max(n_batches, 1)
+        avg_pred = epoch_pred / max(n_batches, 1)
+        avg_vicreg = epoch_vicreg / max(n_batches, 1)
+        elapsed = time.perf_counter() - t0
+
+        print(
+            f"Epoch {epoch}/{epochs} ({elapsed:.1f}s): "
+            f"loss={avg_loss:.4f} pred={avg_pred:.4f} vicreg={avg_vicreg:.4f}"
+        )
+
+        # Save best + periodic checkpoints
+        if avg_loss < best_loss:
+            best_loss = avg_loss
+            _save_checkpoint(model, obs_mean, obs_std, output_path, epoch, avg_loss)
+
+        if epoch % save_interval == 0:
+            cp_path = output_path.parent / f"{output_path.stem}_ep{epoch}.pt"
+            _save_checkpoint(model, obs_mean, obs_std, cp_path, epoch, avg_loss)
+
+    # Final save
+    _save_checkpoint(model, obs_mean, obs_std, output_path, epochs, avg_loss)
+    print(f"Training complete. Best loss: {best_loss:.4f}")
+    return model
+
+
+def _save_checkpoint(
+    model: SmeshJEPA,
+    obs_mean,
+    obs_std,
+    path: Path,
+    epoch: int,
+    loss: float,
+) -> None:
+    """Save model checkpoint with normalization stats."""
+    checkpoint = {
+        "epoch": epoch,
+        "loss": loss,
+        "model_state_dict": model.state_dict(),
+        "encoder_config": {
+            "obs_dim": model.encoder.obs_dim,
+            "latent_dim": model.encoder.latent_dim,
+            "mode": model.encoder.mode,
+            "history_len": model.encoder.history_len,
+        },
+        "action_dim": model.action_dim,
+        "obs_mean": obs_mean,
+        "obs_std": obs_std,
+    }
+    torch.save(checkpoint, path)
+    print(f"  Saved checkpoint: {path}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Train JEPA world model on SmeshLite data")
+    parser.add_argument("--data", required=True, help="Path to HDF5 trajectory file")
+    parser.add_argument("--output", default="checkpoints/jepa.pt", help="Output checkpoint path")
+    parser.add_argument("--epochs", type=int, default=100)
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--seq-len", type=int, default=32)
+    parser.add_argument("--stride", type=int, default=4)
+    parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--latent-dim", type=int, default=64)
+    parser.add_argument("--hidden-dim", type=int, default=128)
+    parser.add_argument("--encoder-mode", choices=["mlp", "gru"], default="gru")
+    parser.add_argument("--history-len", type=int, default=8)
+    parser.add_argument("--ema-momentum", type=float, default=0.996)
+    parser.add_argument("--pred-weight", type=float, default=1.0)
+    parser.add_argument("--vicreg-weight", type=float, default=0.1)
+    parser.add_argument("--multi-step-weights", type=str, default=None,
+                        help="JSON dict of step:weight, e.g. '{\"1\": 1.0, \"4\": 0.5, \"16\": 0.25}'")
+    parser.add_argument("--log-interval", type=int, default=100)
+    parser.add_argument("--save-interval", type=int, default=10)
+    parser.add_argument("--device", default="cpu")
+    args = parser.parse_args()
+
+    # Parse multi_step_weights from JSON
+    msw = None
+    if args.multi_step_weights:
+        import json
+        msw = json.loads(args.multi_step_weights)
+        msw = {int(k): float(v) for k, v in msw.items()}
+
+    train_jepa(
+        data_path=args.data,
+        output_path=args.output,
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        seq_len=args.seq_len,
+        stride=args.stride,
+        lr=args.lr,
+        latent_dim=args.latent_dim,
+        hidden_dim=args.hidden_dim,
+        encoder_mode=args.encoder_mode,
+        history_len=args.history_len,
+        ema_momentum=args.ema_momentum,
+        pred_weight=args.pred_weight,
+        vicreg_weight=args.vicreg_weight,
+        multi_step_weights=msw,
+        log_interval=args.log_interval,
+        save_interval=args.save_interval,
+        device=args.device,
+    )
+
+
+if __name__ == "__main__":
+    main()
