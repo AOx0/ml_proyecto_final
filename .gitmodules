@@ -1,0 +1,3 @@
+[submodule "smeshlite"]
+	path = vendor/smeshlite
+	url = https://github.com/AOx0/SmeshLite.git
