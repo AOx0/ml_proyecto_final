@@ -136,7 +136,10 @@ class PolicyWrapper:
         obs_t = torch.from_numpy(obs).float().unsqueeze(0).to(self.device)
 
         with torch.set_grad_enabled(explore):
-            if self.mode == "mlp":
+            if self.mode == "jepa":
+                # JEPAOnlinePolicy: forward(obs) -> (B, 4) logits
+                logits = self.model(obs_t)[0]  # (4,)
+            elif self.mode == "mlp":
                 logits = self.model(obs_t)[0]  # (4,)
             else:
                 logits, self._gru_hidden = self.model(obs_t.unsqueeze(0), self._gru_hidden)
@@ -464,6 +467,11 @@ def train_online(
     dense_reward: bool = True,
     output_dir: str = "checkpoints/online",
     device: str = "cpu",
+    # --- New parameters ---
+    curriculum_opponent: str | None = None,
+    curriculum_switch_iter: int = 10,
+    encoder_lr: float | None = None,
+    unfreeze_encoder: bool = False,
 ):
     """Online RL fine-tuning loop with BC initialization."""
     import gymnasium as gym
@@ -554,7 +562,8 @@ def train_online(
                 self._hidden = None
 
         model = JEPAOnlinePolicy(encoder, policy_head)
-        policy_mode = cfg["mode"]  # use encoder mode for PolicyWrapper
+        # Always use "jepa" mode for PolicyWrapper so it uses the flat interface
+        policy_mode = "jepa"
         print(f"Loaded JEPA+BC checkpoint: {jepa_checkpoint}")
         print(f"  encoder: mode={cfg['mode']}, latent_dim={cfg['latent_dim']}")
         print(f"  obs_mean: {'loaded' if obs_mean is not None else 'none'}")
@@ -595,12 +604,34 @@ def train_online(
         print("Added value head for A2C")
 
     # Build composite model for optimizer
-    all_params = list(model.parameters())
-    if value_head is not None:
-        all_params += list(value_head.parameters())
-
     model_with_value = PolicyValueModel(model, value_head)
-    optimizer = torch.optim.AdamW(all_params, lr=lr, weight_decay=1e-4)
+
+    # Optimizer with optional differential LR for encoder during A2C
+    is_jepa_model = jepa_checkpoint is not None
+    if is_jepa_model and unfreeze_encoder and algorithm == "a2c":
+        enc_lr = encoder_lr if encoder_lr is not None else lr * 0.1
+        encoder_params = list(model.encoder.parameters())
+        policy_params = list(model.policy_head.parameters())
+        other_params = []
+        if value_head is not None:
+            other_params = list(value_head.parameters())
+        param_groups = [
+            {"params": encoder_params, "lr": enc_lr, "name": "encoder"},
+            {"params": policy_params, "lr": lr, "name": "policy_head"},
+        ]
+        if other_params:
+            param_groups.append({"params": other_params, "lr": lr, "name": "value_head"})
+        optimizer = torch.optim.AdamW(param_groups, weight_decay=1e-4)
+        # Unfreeze encoder
+        for p in model.encoder.parameters():
+            p.requires_grad = True
+        enc_trainable = sum(p.numel() for p in encoder_params if p.requires_grad)
+        print(f"Unfrozen encoder for joint A2C: {enc_trainable:,} trainable encoder params, lr={enc_lr}")
+    else:
+        all_params = list(model.parameters())
+        if value_head is not None:
+            all_params += list(value_head.parameters())
+        optimizer = torch.optim.AdamW(all_params, lr=lr, weight_decay=1e-4)
 
     # Build obs normalizer
     obs_normalizer = None
@@ -616,10 +647,25 @@ def train_online(
 
     policy_wrapper = PolicyWrapper(model, mode=policy_mode, device=device)
 
+    # Curriculum opponent switch
+    current_opponent = opponent
+    curriculum_switched = False
+    if curriculum_opponent is not None:
+        # Start with the easier opponent
+        if curriculum_opponent != opponent:
+            current_opponent = curriculum_opponent
+            print(f"\nCurriculum: starting vs {current_opponent!r}, switching to {opponent!r} at iter {curriculum_switch_iter}")
+        else:
+            print(f"\nCurriculum: opponent switch at iter {curriculum_switch_iter}, but target == start opponent, no switch needed")
+            curriculum_opponent = None
+
     print(f"\nStarting online training:")
-    print(f"  algorithm={algorithm}, opponent={opponent!r}, policy={policy_mode}")
+    print(f"  algorithm={algorithm}, opponent={current_opponent!r}, policy={policy_mode}")
     print(f"  iterations={iterations}, episodes_per_iter={episodes_per_iter}")
-    print(f"  params={sum(p.numel() for p in all_params):,}")
+    total_params = sum(p.numel() for p in model.parameters())
+    if value_head is not None:
+        total_params += sum(p.numel() for p in value_head.parameters())
+    print(f"  params={total_params:,}")
 
     best_win_rate = 0.0
     t_start = time.time()
@@ -627,10 +673,28 @@ def train_online(
     for it in range(1, iterations + 1):
         it_start = time.time()
 
+        # Curriculum: switch opponent at specified iteration
+        if curriculum_opponent is not None and not curriculum_switched and it >= curriculum_switch_iter:
+            old_opp = current_opponent
+            current_opponent = opponent  # switch to the harder opponent
+            curriculum_switched = True
+            env.close()
+            env = SmeshLiteEnv(
+                obs_mode="full",
+                action_mode="single",
+                render_mode="none",
+                opponent_brain=current_opponent,
+            )
+            if dense_reward:
+                env = DenseReward(env)
+            print(f"\n  *** Curriculum switch at iter {it}: {old_opp!r} -> {current_opponent!r} ***")
+
         # Collect episodes
         model.train()
         if value_head is not None:
             value_head.train()
+        if hasattr(model, 'reset_hidden'):
+            model.reset_hidden()
 
         episodes = collect_episodes(
             env, policy_wrapper,
@@ -679,7 +743,10 @@ def train_online(
                     "iteration": it,
                     "win_rate": win_rate,
                     "algorithm": algorithm,
-                    "opponent": opponent,
+                    "opponent": current_opponent,
+                    "jepa_checkpoint": jepa_checkpoint,
+                    "unfreeze_encoder": unfreeze_encoder,
+                    "encoder_lr": encoder_lr,
                 }
                 if obs_mean is not None:
                     ckpt_data["obs_mean"] = obs_mean
@@ -728,8 +795,10 @@ def train_online(
         "iteration": iterations,
         "win_rate": final_stats["win_rate"],
         "algorithm": algorithm,
-        "opponent": opponent,
+        "opponent": current_opponent,
         "jepa_checkpoint": jepa_checkpoint,
+        "unfreeze_encoder": unfreeze_encoder,
+        "encoder_lr": encoder_lr,
     }
     if obs_mean is not None:
         ckpt_data["obs_mean"] = obs_mean
@@ -784,6 +853,14 @@ def main():
                         help="Disable DenseReward wrapper (use sparse env reward)")
     parser.add_argument("--output-dir", default="checkpoints/online")
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--curriculum-opponent", type=str, default=None,
+                        help="Start training vs this opponent, then switch to --opponent at --curriculum-switch-iter")
+    parser.add_argument("--curriculum-switch-iter", type=int, default=10,
+                        help="Iteration at which to switch from curriculum opponent to target opponent (default: 10)")
+    parser.add_argument("--unfreeze-encoder", action="store_true",
+                        help="Unfreeze JEPA encoder during online RL (backprop through encoder)")
+    parser.add_argument("--encoder-lr", type=float, default=None,
+                        help="Separate LR for encoder when --unfreeze-encoder (default: lr*0.1)")
     args = parser.parse_args()
 
     train_online(
@@ -806,6 +883,10 @@ def main():
         dense_reward=not args.no_dense_reward,
         output_dir=args.output_dir,
         device=args.device,
+        curriculum_opponent=args.curriculum_opponent,
+        curriculum_switch_iter=args.curriculum_switch_iter,
+        unfreeze_encoder=args.unfreeze_encoder,
+        encoder_lr=args.encoder_lr,
     )
 
 
