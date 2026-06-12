@@ -207,3 +207,6 @@ class JEPABrain(CharacterBrain):
                     out.right = True
                 else:
                     out.left = True
+            elif dist < 80.0 and not out.attack:
+                # Nudge attack when close to passive opponent
+                out.attack = True

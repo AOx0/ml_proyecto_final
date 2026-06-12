@@ -96,6 +96,7 @@ def make_a2c_brain(ckpt_path: str):
             dx = opp_x - self_x  # positive = opponent is to the right
             dist = abs(dx)
             approach_threshold = 150.0  # start approaching when opponent is this far
+            attack_threshold = 80.0  # nudge attack when close
 
             if dist > approach_threshold and not out.attack:
                 # Nudge toward opponent
@@ -103,6 +104,9 @@ def make_a2c_brain(ckpt_path: str):
                     out.right = True
                 else:  # opponent is to the left
                     out.left = True
+            elif dist < attack_threshold and not out.attack:
+                # When very close and not attacking, nudge attack
+                out.attack = True
 
             out.left = bool(logits[0] > 0) or out.left
             out.right = bool(logits[1] > 0) or out.right
