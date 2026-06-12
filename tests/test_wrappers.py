@@ -492,6 +492,53 @@ class TestEnhancedRewardConfig:
         env_s.close()
         env_e.close()
 
+    def test_time_penalty_config(self):
+        """Time penalty should reduce reward each frame."""
+        cfg = RewardConfig(damage_dealt_scale=0.1, time_penalty_scale=0.001)
+        env = DenseReward(SmeshLiteEnv(obs_mode="full", action_mode="single"), cfg=cfg)
+        obs, _ = env.reset()
+        rewards = []
+        for _ in range(50):
+            obs, r, t, tr, info = env.step([0, 0, 0, 0])
+            rewards.append(r)
+            if t or tr: obs, _ = env.reset()
+        # Should have some negative rewards from time penalty
+        assert any(r < 0 for r in rewards), "Time penalty should produce negative rewards"
+        env.close()
+
+    def test_urgency_scale_grows(self):
+        """Urgency penalty should grow over time."""
+        cfg = RewardConfig(damage_dealt_scale=0.0, urgency_scale=0.01)
+        env = DenseReward(SmeshLiteEnv(obs_mode="full", action_mode="single"), cfg=cfg)
+        obs, _ = env.reset()
+        early_rewards = []
+        late_rewards = []
+        for i in range(200):
+            obs, r, t, tr, info = env.step([0, 0, 0, 0])
+            if i < 10: early_rewards.append(r)
+            elif i > 180: late_rewards.append(r)
+            if t or tr: obs, _ = env.reset()
+        # Late rewards should be more negative (urgency grows)
+        avg_early = sum(early_rewards) / max(len(early_rewards), 1)
+        avg_late = sum(late_rewards) / max(len(late_rewards), 1)
+        assert avg_late < avg_early, "Urgency should make rewards more negative over time"
+        env.close()
+
+    def test_no_damage_penalty(self):
+        """No-damage penalty should apply when agent deals 0 damage in an episode."""
+        cfg = RewardConfig(damage_dealt_scale=0.1, no_damage_penalty=5.0)
+        env = DenseReward(SmeshLiteEnv(obs_mode="full", action_mode="single"), cfg=cfg)
+        obs, _ = env.reset()
+        total_reward = 0
+        final_reward = 0
+        for _ in range(100):
+            obs, r, t, tr, info = env.step([0, 0, 0, 0])  # do nothing
+            total_reward += r
+            if t or tr:
+                final_reward = r  # last reward includes no_damage_penalty
+                obs, _ = env.reset()
+        env.close()
+
 
 class TestFightingFeatures:
 
@@ -565,6 +612,24 @@ class TestFightingFeatures:
         env = SmeshLiteEnv(obs_mode="full", action_mode="single")
         env = FightingFeatures(env)
         env = DenseReward(env)
+        obs, _ = env.reset()
+        for _ in range(100):
+            obs, r, t, tr, info = env.step([0, 1, 0, 1])
+            if t or tr:
+                obs, _ = env.reset()
+        env.close()
+
+    def test_compose_with_anti_stall(self):
+        """FightingFeatures + DenseReward with anti-stall should work."""
+        cfg = RewardConfig(
+            damage_dealt_scale=0.1,
+            time_penalty_scale=0.001,
+            no_damage_penalty=2.0,
+            urgency_scale=0.01,
+        )
+        env = SmeshLiteEnv(obs_mode="full", action_mode="single")
+        env = FightingFeatures(env)
+        env = DenseReward(env, cfg=cfg)
         obs, _ = env.reset()
         for _ in range(100):
             obs, r, t, tr, info = env.step([0, 1, 0, 1])

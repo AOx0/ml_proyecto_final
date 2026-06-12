@@ -110,6 +110,10 @@ class RewardConfig:
     combo_scale: float = 0.0             # reward for consecutive hits within N frames
     combo_window: int = 30               # max frames between hits to count as combo
     hitstun_pressure_scale: float = 0.0  # reward when opponent is in hitstun/blockstun
+    # --- Anti-stall rewards ---
+    time_penalty_scale: float = 0.0   # per-frame cost (penalizes stalling)
+    no_damage_penalty: float = 0.0    # penalty if cumulative damage dealt == 0 at episode end
+    urgency_scale: float = 0.0        # growing time penalty: urgency_scale * (frame / time_limit)
 
 
 # ctx:annotate DenseReward
@@ -138,6 +142,8 @@ class DenseReward(gym.Wrapper):
         self._prev_stocks = info.get("stocks", [3] * n)
         self._prev_obs = obs.copy()
         self._recent_hit_frames = 0  # for combo detection
+        self._cumulative_damage_dealt = 0.0  # for no_damage_penalty
+        self._episode_frames = 0  # for urgency
         return obs, info
 
     def step(self, action):
@@ -221,6 +227,28 @@ class DenseReward(gym.Wrapper):
                         dense_r += self.cfg.hitstun_pressure_scale
 
         dense_r += self.cfg.time_alive_scale
+
+        # --- Anti-stall rewards ---
+        # Per-frame time penalty: flat cost per frame
+        dense_r -= self.cfg.time_penalty_scale
+
+        # Urgency: growing penalty over time
+        if self.cfg.urgency_scale != 0.0:
+            frame = info.get("frame", self._episode_frames)
+            time_limit = 7200  # default SmeshLite time limit
+            dense_r -= self.cfg.urgency_scale * (frame / time_limit)
+        self._episode_frames += 1
+
+        # Track cumulative damage dealt for no_damage_penalty
+        if self._prev_damage is not None and cur_damage is not None:
+            for j in range(1, n):
+                dmg_dealt = cur_damage[j] - self._prev_damage[j]
+                self._cumulative_damage_dealt += max(dmg_dealt, 0)
+
+        # No-damage penalty: applies at episode end if agent dealt 0 total damage
+        if (term or trunc) and self.cfg.no_damage_penalty != 0.0:
+            if self._cumulative_damage_dealt == 0.0:
+                dense_r -= self.cfg.no_damage_penalty
 
         self._prev_damage = cur_damage
         self._prev_stocks = cur_stocks
