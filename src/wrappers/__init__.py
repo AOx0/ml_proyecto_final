@@ -418,3 +418,82 @@ class OneHotAction(gym.ObservationWrapper):
             parts.append(obs[remainder_start:])
 
         return np.concatenate(parts)
+
+
+# -----------------------------------------------------------------------
+# 6.8 FightingFeatures -- QTableBot-inspired derived features
+# -----------------------------------------------------------------------
+
+# ctx:annotate FightingFeatures
+class FightingFeatures(gym.ObservationWrapper):
+    """Append QTableBot-style derived fighting features to the observation.
+
+    Adds 9 features that QTableBot and DeepQBot found useful, derived
+    from the 53-dim full obs:
+      1. dx          = opponent_x - self_x (relative horizontal)
+      2. dy          = opponent_y - self_y (relative vertical)
+      3. dx_facing   = dx * self_facing (is opponent in front/behind)
+      4. dvx         = opponent_vx - self_vx (relative velocity x)
+      5. dvy         = opponent_vy - self_vy (relative velocity y)
+      6. opp_threat  = 1.0 if opponent mid-attack/smash/charge
+      7. self_hitstun = 1.0 if self in hitstun
+      8. edge_left   = self_x - stage_platform_x1 (distance to left edge)
+      9. edge_right  = stage_platform_x2 - self_x (distance to right edge)
+
+    These features are implicitly present in the raw 53-dim obs but
+    making them explicit means the encoder doesn't have to discover
+    translation-invariant relationships from scratch.
+
+    Full obs (53) -> Fighting obs (62).
+    """
+
+    # Action enum values that indicate the opponent is attacking
+    # Action.ATTACK=4, Action.SMASH=5, Action.CHARGING=6
+    _THREAT_ACTIONS = {4.0, 5.0, 6.0}
+    # Action.HITSTUN=7
+    _HITSTUN_ACTION = 7.0
+
+    def __init__(self, env: gym.Env) -> None:
+        super().__init__(env)
+        old_low = env.observation_space.low
+        old_high = env.observation_space.high
+        n_extra = 9
+        new_low = np.full(n_extra, -1000.0, dtype=np.float32)
+        new_high = np.full(n_extra, 1000.0, dtype=np.float32)
+        self.observation_space = spaces.Box(
+            low=np.concatenate([old_low, new_low]),
+            high=np.concatenate([old_high, new_high]),
+            dtype=np.float32,
+        )
+
+    def observation(self, obs: np.ndarray) -> np.ndarray:
+        """Append 9 derived fighting features."""
+        if obs.shape[0] < 24:
+            # Not full obs, skip
+            return obs
+
+        # Self fields (obs[0:12]):
+        #   0: x, 1: y, 2: vx, 3: vy, 4: damage_pct, 5: stocks,
+        #   6: action, 7: action_frame, 8: facing, 9: in_air, 10: charge, 11: pad
+        # Opponent fields (obs[12:24]):
+        #  12: x, 13: y, 14: vx, 15: vy, 16: damage, 17: stocks,
+        #  18: action, 19: action_frame, 20: facing, 21: in_air, 22: charge, 23: pad
+        # Stage (obs[24:29]):
+        #  24: x1 (left), 25: x2 (right), 26: y, 27: y_bottom, 28: y_top
+
+        dx = obs[12] - obs[0]    # opponent_x - self_x
+        dy = obs[13] - obs[1]    # opponent_y - self_y
+        dx_facing = dx * obs[8]  # dx * self_facing
+        dvx = obs[14] - obs[2]   # opponent_vx - self_vx
+        dvy = obs[15] - obs[3]   # opponent_vy - self_vy
+        opp_threat = 1.0 if obs[18] in self._THREAT_ACTIONS else 0.0
+        self_hitstun = 1.0 if obs[6] == self._HITSTUN_ACTION else 0.0
+        # Stage platform bounds from obs[24:26]
+        edge_left = obs[0] - obs[24]   # self_x - stage_left
+        edge_right = obs[25] - obs[0]  # stage_right - self_x
+
+        derived = np.array([dx, dy, dx_facing, dvx, dvy,
+                           opp_threat, self_hitstun,
+                           edge_left, edge_right], dtype=np.float32)
+
+        return np.concatenate([obs, derived])

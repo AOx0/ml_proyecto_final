@@ -11,6 +11,7 @@ from smeshlite import SmeshLiteEnv
 from src.wrappers import (
     NormalizeObs, DenseReward, FrameStack, FrameSkip,
     AutoReset, RelativeObs, OneHotAction, RewardConfig,
+    FightingFeatures,
 )
 
 
@@ -490,3 +491,83 @@ class TestEnhancedRewardConfig:
             f"Enhanced ({nonzero_e}) should have >= non-zero steps than standard ({nonzero_s})"
         env_s.close()
         env_e.close()
+
+
+class TestFightingFeatures:
+
+    def test_output_shape(self):
+        """FightingFeatures should append 9 features to 53-dim obs."""
+        env = SmeshLiteEnv(obs_mode="full", action_mode="single")
+        env = FightingFeatures(env)
+        obs, _ = env.reset()
+        assert obs.shape == (62,), f"Expected (62,), got {obs.shape}"
+        env.close()
+
+    def test_dx_dy_relative(self):
+        """dx and dy should be opponent minus self coordinates."""
+        env = SmeshLiteEnv(obs_mode="full", action_mode="single")
+        env = FightingFeatures(env)
+        obs, _ = env.reset()
+        dx = obs[53]
+        dy = obs[54]
+        # Should match opponent - self
+        assert abs(dx - (obs[12] - obs[0])) < 0.01
+        assert abs(dy - (obs[13] - obs[1])) < 0.01
+        env.close()
+
+    def test_dx_facing(self):
+        """dx_facing should be dx * self_facing."""
+        env = SmeshLiteEnv(obs_mode="full", action_mode="single")
+        env = FightingFeatures(env)
+        obs, _ = env.reset()
+        dx_facing = obs[55]
+        expected = obs[53] * obs[8]  # dx * facing
+        assert abs(dx_facing - expected) < 0.01
+        env.close()
+
+    def test_threat_detection(self):
+        """opp_threat should be 1.0 when opponent is mid-attack/smash/charge."""
+        env = SmeshLiteEnv(obs_mode="full", action_mode="single")
+        env = FightingFeatures(env)
+        obs, _ = env.reset()
+        opp_action = obs[18]
+        opp_threat = obs[58]
+        # Check consistency with action values
+        expected = 1.0 if opp_action in {4.0, 5.0, 6.0} else 0.0
+        assert opp_threat == expected, f"opp_threat={opp_threat} but opp_action={opp_action}"
+        env.close()
+
+    def test_hitstun_detection(self):
+        """self_hitstun should be 1.0 when self action is HITSTUN."""
+        env = SmeshLiteEnv(obs_mode="full", action_mode="single")
+        env = FightingFeatures(env)
+        obs, _ = env.reset()
+        self_action = obs[6]
+        self_hitstun = obs[59]
+        expected = 1.0 if self_action == 7.0 else 0.0
+        assert self_hitstun == expected
+        env.close()
+
+    def test_edge_distances(self):
+        """edge_left and edge_right should be distances to platform edges."""
+        env = SmeshLiteEnv(obs_mode="full", action_mode="single")
+        env = FightingFeatures(env)
+        obs, _ = env.reset()
+        edge_left = obs[60]
+        edge_right = obs[61]
+        # edge_left = self_x - stage_x1, edge_right = stage_x2 - self_x
+        assert abs(edge_left - (obs[0] - obs[24])) < 0.01
+        assert abs(edge_right - (obs[25] - obs[0])) < 0.01
+        env.close()
+
+    def test_runs_with_densereward(self):
+        """FightingFeatures should compose with DenseReward."""
+        env = SmeshLiteEnv(obs_mode="full", action_mode="single")
+        env = FightingFeatures(env)
+        env = DenseReward(env)
+        obs, _ = env.reset()
+        for _ in range(100):
+            obs, r, t, tr, info = env.step([0, 1, 0, 1])
+            if t or tr:
+                obs, _ = env.reset()
+        env.close()

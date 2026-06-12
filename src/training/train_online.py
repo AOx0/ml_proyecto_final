@@ -269,6 +269,7 @@ class PolicyValueModel(nn.Module):
 def _make_env_for_opponent(
     opponent: str | CharacterBrain,
     dense_reward: bool = True,
+    fighting_features: bool = False,
 ) -> gym.Env:
     """Create a SmeshLiteEnv with a specific opponent brain."""
     env = SmeshLiteEnv(
@@ -277,6 +278,9 @@ def _make_env_for_opponent(
         render_mode="none",
         opponent_brain=opponent,
     )
+    if fighting_features:
+        from src.wrappers import FightingFeatures
+        env = FightingFeatures(env)
     if dense_reward:
         env = DenseReward(env)
     return env
@@ -566,6 +570,7 @@ def train_online(
     opponents: list[str] | None = None,
     qtable_checkpoint: str | None = None,
     eval_opponents: list[str] | None = None,
+    fighting_features: bool = False,
     algorithm: str = "reinforce",
     policy_mode: str = "mlp",
     iterations: int = 50,
@@ -606,7 +611,7 @@ def train_online(
     # Create one env per opponent for round-robin collection
     train_envs = []
     for opp_name, opp_spec in opp_brains:
-        env = _make_env_for_opponent(opp_spec, dense_reward=dense_reward)
+        env = _make_env_for_opponent(opp_spec, dense_reward=dense_reward, fighting_features=fighting_features)
         train_envs.append(env)
     # Primary env for legacy single-opponent calls
     env = train_envs[0]
@@ -614,9 +619,9 @@ def train_online(
     # Create eval envs
     eval_opp_names = eval_opponents if eval_opponents else opp_names
     eval_brains = _make_opponent_brains(eval_opp_names, qtable_checkpoint)
-    eval_envs = [(name, _make_env_for_opponent(spec, dense_reward=dense_reward)) for name, spec in eval_brains]
+    eval_envs = [(name, _make_env_for_opponent(spec, dense_reward=dense_reward, fighting_features=fighting_features)) for name, spec in eval_brains]
 
-    obs_dim = 53  # full mode
+    obs_dim = 62 if fighting_features else 53  # full mode + 9 fighting features
 
     # Build or load policy
     obs_mean = None
@@ -839,8 +844,8 @@ def train_online(
             current_opponent = opponent
             curriculum_switched = True
             train_envs[0].close()
-            train_envs[0] = _make_env_for_opponent(current_opponent, dense_reward=dense_reward)
-            eval_envs = [(current_opponent, _make_env_for_opponent(current_opponent, dense_reward=dense_reward))]
+            train_envs[0] = _make_env_for_opponent(current_opponent, dense_reward=dense_reward, fighting_features=fighting_features)
+            eval_envs = [(current_opponent, _make_env_for_opponent(current_opponent, dense_reward=dense_reward, fighting_features=fighting_features))]
             print(f"\n  *** Curriculum switch at iter {it}: {old_opp!r} -> {current_opponent!r} ***")
 
         # Collect episodes (round-robin across opponents)
@@ -1046,6 +1051,8 @@ def main():
                         help="Use ResFiT residual policy (freeze BC base, train lightweight residual)")
     parser.add_argument("--residual-alpha", type=float, default=1.0,
                         help="Max magnitude of residual corrections (default: 1.0)")
+    parser.add_argument("--fighting-features", action="store_true",
+                        help="Append QTableBot-style derived features (dx, dy, dx_facing, dvx, dvy, opp_threat, self_hitstun, edge_left, edge_right) to obs. Obs goes from 53 to 62.")
     args = parser.parse_args()
 
     train_online(
@@ -1077,6 +1084,7 @@ def main():
         encoder_lr=args.encoder_lr,
         residual=args.residual,
         residual_alpha=args.residual_alpha,
+        fighting_features=args.fighting_features,
     )
 
 
