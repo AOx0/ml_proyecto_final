@@ -70,9 +70,15 @@ def _make_opponent_brains(
             name = getattr(opp, 'BRAIN_NAME', opp.__class__.__name__)
             result.append((name, opp))
         elif isinstance(opp, str) and opp.startswith('QTable'):
-            # Auto-create QTableBot with checkpoint
+            # Auto-create QTableBot with checkpoint based on name
             from agents.qtable_bot import QTableBot
-            ckpt = qtable_checkpoint or 'vendor/smeshlite/agents/checkpoints/qtable_bot_roundrobin.json'
+            name_lower = opp.lower()
+            if 'smesh' in name_lower:
+                ckpt = 'vendor/smeshlite/agents/checkpoints/qtable_bot.json'
+            elif 'roundrobin' in name_lower or name_lower.endswith('rr'):
+                ckpt = 'vendor/smeshlite/agents/checkpoints/qtable_bot_roundrobin.json'
+            else:
+                ckpt = qtable_checkpoint or 'vendor/smeshlite/agents/checkpoints/qtable_bot_roundrobin.json'
             bot = QTableBot(q_table_path=ckpt, epsilon=0.0, alpha=0.0)
             result.append((opp, bot))
         else:
@@ -246,6 +252,34 @@ class ResidualHead(nn.Module):
 # =========================================================================
 # Composable policy + value model
 # =========================================================================
+
+
+class JEPAOnlinePolicy(nn.Module):
+    """Flat policy interface for online RL: obs -> (4,) logits."""
+    def __init__(self, encoder, policy_head, residual_head=None):
+        super().__init__()
+        self.encoder = encoder
+        self.policy_head = policy_head
+        self.residual_head = residual_head
+        self._hidden = None
+
+    def forward(self, obs):
+        """obs: (B, obs_dim) -> logits (B, 4)"""
+        if obs.dim() == 2:
+            if self.encoder.mode == "gru":
+                z, self._hidden = self.encoder(obs.unsqueeze(1), self._hidden)
+            else:
+                z, _ = self.encoder(obs)
+        else:
+            z, _ = self.encoder(obs)
+        base_logits = self.policy_head(z)
+        if self.residual_head is not None:
+            base_logits = base_logits + self.residual_head(z)
+        return base_logits
+
+    def reset_hidden(self):
+        self._hidden = None
+
 
 # ctx:annotate PolicyValueModel
 class PolicyValueModel(nn.Module):
@@ -567,6 +601,7 @@ def evaluate_winrate(
 def train_online(
     bc_checkpoint: str | None = None,
     jepa_checkpoint: str | None = None,
+    a2c_checkpoint: str | None = None,
     opponent: str = "Smesh Bot",
     opponents: list[str] | None = None,
     qtable_checkpoint: str | None = None,
@@ -596,10 +631,12 @@ def train_online(
     unfreeze_encoder: bool = False,
     residual: bool = False,
     residual_alpha: float = 1.0,
+    self_play: bool = False,
 ):
     """Online RL fine-tuning loop with BC initialization."""
     import gymnasium as gym
 
+    value_head = None  # Will be set by A2C checkpoint or created later
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -670,34 +707,7 @@ def train_online(
 
         # JEPABCPolicy wrapper that exposes forward(obs) -> logits
         # For online RL, we need a flat model that takes obs and returns (4,) logits
-        # We'll use a custom wrapper that encodes obs then runs policy head
-        class JEPAOnlinePolicy(nn.Module):
-            """Flat policy interface for online RL: obs -> (4,) logits."""
-            def __init__(self, encoder, policy_head, residual_head=None):
-                super().__init__()
-                self.encoder = encoder
-                self.policy_head = policy_head
-                self.residual_head = residual_head
-                self._hidden = None
-
-            def forward(self, obs):
-                """obs: (B, obs_dim) -> logits (B, 4)"""
-                if obs.dim() == 2:
-                    # Encode each obs independently for online RL (no sequence)
-                    # Use GRU hidden state for temporal context
-                    if self.encoder.mode == "gru":
-                        z, self._hidden = self.encoder(obs.unsqueeze(1), self._hidden)
-                    else:
-                        z, _ = self.encoder(obs)
-                else:
-                    z, _ = self.encoder(obs)
-                base_logits = self.policy_head(z)
-                if self.residual_head is not None:
-                    base_logits = base_logits + self.residual_head(z)
-                return base_logits
-
-            def reset_hidden(self):
-                self._hidden = None
+        # JEPAOnlinePolicy is defined at module level
 
         # Add residual head if requested (ResFiT)
         residual_head = None
@@ -717,6 +727,49 @@ def train_online(
         print(f"Loaded JEPA+BC checkpoint: {jepa_checkpoint}")
         print(f"  encoder: mode={cfg['mode']}, latent_dim={cfg['latent_dim']}")
         print(f"  obs_mean: {'loaded' if obs_mean is not None else 'none'}")
+
+    elif a2c_checkpoint:
+        # Warm-start from a previous A2C run (encoder + policy_head + value_head)
+        from src.models.jepa import SmeshEncoder
+        from src.training.train_policy import PolicyHead
+
+        ackpt = torch.load(a2c_checkpoint, map_location=device, weights_only=False)
+        obs_mean = ackpt.get("obs_mean")
+        obs_std = ackpt.get("obs_std")
+
+        # Rebuild encoder from saved state dict
+        enc_state = {k.replace("encoder.", ""): v for k, v in ackpt["model_state_dict"].items() if k.startswith("encoder.")}
+        hidden_dim_enc = 128
+        if enc_state:
+            w = enc_state.get("net.0.weight")
+            if w is not None:
+                hidden_dim_enc = w.shape[0]
+
+        encoder = SmeshEncoder(
+            obs_dim=53, latent_dim=64, hidden_dim=hidden_dim_enc, mode="mlp",
+        ).to(device)
+        if enc_state:
+            encoder.load_state_dict(enc_state)
+
+        # Rebuild policy head
+        policy_state = {k.replace("policy_head.", ""): v for k, v in ackpt["model_state_dict"].items() if k.startswith("policy_head.")}
+        policy_head = PolicyHead(latent_dim=64).to(device)
+        if policy_state:
+            policy_head.load_state_dict(policy_state)
+
+        model = JEPAOnlinePolicy(encoder, policy_head, None)
+        policy_mode = "jepa"
+
+        # Also load value head if present
+        if "value_head_state_dict" in ackpt:
+            value_head = ValueHead(obs_dim=obs_dim, hidden_dim=64).to(device)
+            value_head.load_state_dict(ackpt["value_head_state_dict"])
+            print(f"Loaded A2C checkpoint with value head")
+        else:
+            value_head = ValueHead(obs_dim=obs_dim, hidden_dim=64).to(device) if algorithm == "a2c" else None
+            print(f"Loaded A2C checkpoint (new value head)")
+
+        print(f"Warm-started from A2C checkpoint: {a2c_checkpoint}")
 
     elif policy_mode == "mlp":
         if bc_checkpoint:
@@ -747,17 +800,21 @@ def train_online(
 
     model = model.to(device)
 
-    # Add value head for A2C
-    value_head = None
-    if algorithm == "a2c":
-        value_head = ValueHead(obs_dim=obs_dim, hidden_dim=64).to(device)
-        print("Added value head for A2C")
+    # Add value head for A2C (skip if already loaded from A2C checkpoint)
+    if value_head is None:
+        value_head = None
+        if algorithm == "a2c":
+            value_head = ValueHead(obs_dim=obs_dim, hidden_dim=64).to(device)
+            print("Added value head for A2C")
+    else:
+        value_head = value_head.to(device)
+        print("Using value head from A2C checkpoint")
 
     # Build composite model for optimizer
     model_with_value = PolicyValueModel(model, value_head)
 
     # Optimizer with optional differential LR for encoder during A2C
-    is_jepa_model = jepa_checkpoint is not None
+    is_jepa_model = jepa_checkpoint is not None or a2c_checkpoint is not None
 
     # When using residual mode, freeze BC base and only train residual + value
     if residual and is_jepa_model:
@@ -836,9 +893,57 @@ def train_online(
 
     best_win_rate = 0.0
     t_start = time.time()
+    self_play_brain = None  # Self-play opponent brain
+    self_play_env = None
 
     for it in range(1, iterations + 1):
         it_start = time.time()
+
+        # Self-play: update opponent brain every 5 iterations
+        if self_play and it % 5 == 1:
+            from smeshlite.core.brain import CharacterBrain, BrainContext, InputState, brain_context_to_full_obs
+            model.eval()
+            sp_obs_mean = obs_mean.copy() if obs_mean is not None else None
+            sp_obs_std = obs_std.copy() if obs_std is not None else None
+
+            class SelfPlayBrain(CharacterBrain):
+                BRAIN_NAME = "Self-Play Clone"
+                def __init__(sp_self, enc, pol, mean, std, dev):
+                    sp_self._enc = enc
+                    sp_self._pol = pol
+                    sp_self._mean = torch.from_numpy(mean).float() if mean is not None else None
+                    sp_self._std = torch.from_numpy(std).float() if std is not None else None
+                    sp_self._dev = dev
+                    sp_self._hidden = None
+                def think(sp_self, context, out):
+                    out.clear()
+                    obs_np = np.array(brain_context_to_full_obs(context), dtype=np.float32)
+                    t = torch.from_numpy(obs_np).unsqueeze(0)
+                    if sp_self._mean is not None:
+                        t = (t - sp_self._mean) / (sp_self._std + 1e-8)
+                    with torch.no_grad():
+                        z, sp_self._hidden = sp_self._enc(t, sp_self._hidden)
+                        logits = sp_self._pol(z).squeeze(0)
+                    out.left = bool(logits[0] > 0); out.right = bool(logits[1] > 0)
+                    out.up = bool(logits[2] > 0); out.attack = bool(logits[3] > 0)
+
+            self_play_brain = SelfPlayBrain(
+                model.encoder, model.policy_head,
+                sp_obs_mean, sp_obs_std, device
+            )
+            if self_play_env is not None:
+                self_play_env.close()
+            self_play_env = _make_env_for_opponent(
+                self_play_brain, dense_reward=dense_reward,
+                fighting_features=fighting_features, reward_config=reward_config
+            )
+            # Add self-play env to training rotation if not already
+            sp_name = "Self-Play"
+            if not any(n == sp_name for n, _ in opp_brains) and self_play_env not in train_envs:
+                opp_brains.append((sp_name, self_play_brain))
+                opp_names.append(sp_name)
+                train_envs.append(self_play_env)
+                print(f"  *** Self-play: added agent clone as training opponent ***")
 
         # Curriculum: switch opponent at specified iteration (single-opponent mode only)
         if curriculum_active and not curriculum_switched and it >= curriculum_switch_iter:
@@ -1008,6 +1113,8 @@ def main():
                         help="BC checkpoint to initialize from (optional)")
     parser.add_argument("--jepa-checkpoint", type=str, default=None,
                         help="JEPA+BC checkpoint to initialize from (optional, overrides --bc-checkpoint)")
+    parser.add_argument("--a2c-checkpoint", type=str, default=None,
+                        help="A2C checkpoint to warm-start from (loads encoder+policy+value, overrides --jepa-checkpoint)")
     parser.add_argument("--opponent", type=str, default="Smesh Bot",
                         help="Opponent brain name (default: Smesh Bot)")
     parser.add_argument("--opponents", type=str, default=None,
@@ -1053,6 +1160,8 @@ def main():
                         help="Use ResFiT residual policy (freeze BC base, train lightweight residual)")
     parser.add_argument("--residual-alpha", type=float, default=1.0,
                         help="Max magnitude of residual corrections (default: 1.0)")
+    parser.add_argument("--self-play", action="store_true",
+                        help="Add the agent's own current policy as a training opponent (self-play). Updated every 5 iterations.")
     parser.add_argument("--fighting-features", action="store_true",
                         help="Append QTableBot-style derived features (dx, dy, dx_facing, dvx, dvy, opp_threat, self_hitstun, edge_left, edge_right) to obs. Obs goes from 53 to 62.")
     parser.add_argument("--time-penalty", type=float, default=0.0,
@@ -1070,6 +1179,7 @@ def main():
     train_online(
         bc_checkpoint=args.bc_checkpoint,
         jepa_checkpoint=args.jepa_checkpoint,
+        a2c_checkpoint=args.a2c_checkpoint,
         opponent=args.opponent,
         opponents=[s.strip() for s in args.opponents.split(',')] if args.opponents else None,
         qtable_checkpoint=args.qtable_checkpoint,
@@ -1096,6 +1206,7 @@ def main():
         encoder_lr=args.encoder_lr,
         residual=args.residual,
         residual_alpha=args.residual_alpha,
+        self_play=args.self_play,
         fighting_features=args.fighting_features,
         reward_config=RewardConfig(
             damage_dealt_scale=0.1,
