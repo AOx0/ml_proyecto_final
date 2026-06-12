@@ -87,8 +87,25 @@ def make_a2c_brain(ckpt_path: str):
             with torch.no_grad():
                 z, self_inner._hidden = self_inner._encoder(obs_tensor, self_inner._hidden)
                 logits = self_inner._policy(z).squeeze(0)
-            out.left = bool(logits[0] > 0)
-            out.right = bool(logits[1] > 0)
+
+            # Approach bias: when opponent is far away, add a small nudge
+            # toward the opponent. This prevents the agent from standing
+            # still when the human doesn't approach.
+            self_x = obs_np[0]
+            opp_x = obs_np[12]
+            dx = opp_x - self_x  # positive = opponent is to the right
+            dist = abs(dx)
+            approach_threshold = 150.0  # start approaching when opponent is this far
+
+            if dist > approach_threshold and not out.attack:
+                # Nudge toward opponent
+                if dx > 0:  # opponent is to the right
+                    out.right = True
+                else:  # opponent is to the left
+                    out.left = True
+
+            out.left = bool(logits[0] > 0) or out.left
+            out.right = bool(logits[1] > 0) or out.right
             out.up = bool(logits[2] > 0)
             out.attack = bool(logits[3] > 0)
 

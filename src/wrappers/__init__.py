@@ -114,6 +114,8 @@ class RewardConfig:
     time_penalty_scale: float = 0.0   # per-frame cost (penalizes stalling)
     no_damage_penalty: float = 0.0    # penalty if cumulative damage dealt == 0 at episode end
     urgency_scale: float = 0.0        # growing time penalty: urgency_scale * (frame / time_limit)
+    proximity_scale: float = 0.0      # reward for being close to opponent (inversely proportional to distance)
+    attack_scale: float = 0.0         # reward for pressing the attack button (encourages aggression)
 
 
 # ctx:annotate DenseReward
@@ -238,6 +240,22 @@ class DenseReward(gym.Wrapper):
             time_limit = 7200  # default SmeshLite time limit
             dense_r -= self.cfg.urgency_scale * (frame / time_limit)
         self._episode_frames += 1
+
+        # Proximity reward: being close to the opponent is rewarded
+        # This encourages the agent to approach even when the opponent stands still
+        if self.cfg.proximity_scale != 0.0 and obs.shape[0] >= 13:
+            dist = abs(obs[0] - obs[12])  # self_x - opp_x
+            max_dist = 500.0  # rough max distance on stage
+            proximity = max(0.0, 1.0 - dist / max_dist)  # 1.0 when close, 0.0 when far
+            dense_r += self.cfg.proximity_scale * proximity
+
+        # Attack reward: pressing attack encourages aggression
+        if self.cfg.attack_scale != 0.0:
+            applied = info.get("applied_actions", None)
+            if applied is not None and len(applied) > 0:
+                p0_action = applied[0]
+                if len(p0_action) >= 4 and p0_action[3]:  # attack button
+                    dense_r += self.cfg.attack_scale
 
         # Track cumulative damage dealt for no_damage_penalty
         if self._prev_damage is not None and cur_damage is not None:

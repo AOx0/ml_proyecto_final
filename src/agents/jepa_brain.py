@@ -194,3 +194,16 @@ class JEPABrain(CharacterBrain):
         out.right = bool(logits[1] > self._threshold)
         out.up = bool(logits[2] > self._threshold)
         out.attack = bool(logits[3] > self._threshold)
+
+        # Approach bias: nudge toward opponent when far away
+        # Prevents agent from standing still against passive opponents
+        if obs_np.shape[0] >= 13:
+            self_x = obs_np[0]
+            opp_x = obs_np[12]
+            dx = opp_x - self_x
+            dist = abs(dx)
+            if dist > 150.0 and not out.attack:
+                if dx > 0:
+                    out.right = True
+                else:
+                    out.left = True

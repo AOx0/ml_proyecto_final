@@ -49,7 +49,7 @@ from torch.distributions import Bernoulli
 from smeshlite.env import SmeshLiteEnv
 from smeshlite.core.brain import CharacterBrain
 from src.baselines import DirectBCPolicyMLP, DirectBCPolicyGRU
-from src.wrappers import NormalizeObs, DenseReward
+from src.wrappers import NormalizeObs, DenseReward, RewardConfig
 
 
 def _make_opponent_brains(
@@ -270,6 +270,7 @@ def _make_env_for_opponent(
     opponent: str | CharacterBrain,
     dense_reward: bool = True,
     fighting_features: bool = False,
+    reward_config: RewardConfig | None = None,
 ) -> gym.Env:
     """Create a SmeshLiteEnv with a specific opponent brain."""
     env = SmeshLiteEnv(
@@ -282,7 +283,7 @@ def _make_env_for_opponent(
         from src.wrappers import FightingFeatures
         env = FightingFeatures(env)
     if dense_reward:
-        env = DenseReward(env)
+        env = DenseReward(env, cfg=reward_config)
     return env
 
 
@@ -571,6 +572,7 @@ def train_online(
     qtable_checkpoint: str | None = None,
     eval_opponents: list[str] | None = None,
     fighting_features: bool = False,
+    reward_config: RewardConfig | None = None,
     algorithm: str = "reinforce",
     policy_mode: str = "mlp",
     iterations: int = 50,
@@ -611,7 +613,7 @@ def train_online(
     # Create one env per opponent for round-robin collection
     train_envs = []
     for opp_name, opp_spec in opp_brains:
-        env = _make_env_for_opponent(opp_spec, dense_reward=dense_reward, fighting_features=fighting_features)
+        env = _make_env_for_opponent(opp_spec, dense_reward=dense_reward, fighting_features=fighting_features, reward_config=reward_config)
         train_envs.append(env)
     # Primary env for legacy single-opponent calls
     env = train_envs[0]
@@ -619,7 +621,7 @@ def train_online(
     # Create eval envs
     eval_opp_names = eval_opponents if eval_opponents else opp_names
     eval_brains = _make_opponent_brains(eval_opp_names, qtable_checkpoint)
-    eval_envs = [(name, _make_env_for_opponent(spec, dense_reward=dense_reward, fighting_features=fighting_features)) for name, spec in eval_brains]
+    eval_envs = [(name, _make_env_for_opponent(spec, dense_reward=dense_reward, fighting_features=fighting_features, reward_config=reward_config)) for name, spec in eval_brains]
 
     obs_dim = 62 if fighting_features else 53  # full mode + 9 fighting features
 
@@ -844,8 +846,8 @@ def train_online(
             current_opponent = opponent
             curriculum_switched = True
             train_envs[0].close()
-            train_envs[0] = _make_env_for_opponent(current_opponent, dense_reward=dense_reward, fighting_features=fighting_features)
-            eval_envs = [(current_opponent, _make_env_for_opponent(current_opponent, dense_reward=dense_reward, fighting_features=fighting_features))]
+            train_envs[0] = _make_env_for_opponent(current_opponent, dense_reward=dense_reward, fighting_features=fighting_features, reward_config=reward_config)
+            eval_envs = [(current_opponent, _make_env_for_opponent(current_opponent, dense_reward=dense_reward, fighting_features=fighting_features, reward_config=reward_config))]
             print(f"\n  *** Curriculum switch at iter {it}: {old_opp!r} -> {current_opponent!r} ***")
 
         # Collect episodes (round-robin across opponents)
@@ -1053,6 +1055,16 @@ def main():
                         help="Max magnitude of residual corrections (default: 1.0)")
     parser.add_argument("--fighting-features", action="store_true",
                         help="Append QTableBot-style derived features (dx, dy, dx_facing, dvx, dvy, opp_threat, self_hitstun, edge_left, edge_right) to obs. Obs goes from 53 to 62.")
+    parser.add_argument("--time-penalty", type=float, default=0.0,
+                        help="Per-frame time penalty (anti-stall, default 0.0)")
+    parser.add_argument("--urgency", type=float, default=0.0,
+                        help="Growing urgency penalty: urgency * (frame/time_limit) per frame (default 0.0)")
+    parser.add_argument("--no-damage-penalty", type=float, default=0.0,
+                        help="Penalty if agent deals 0 cumulative damage at episode end (default 0.0)")
+    parser.add_argument("--proximity", type=float, default=0.0,
+                        help="Proximity reward: being close to opponent (default 0.0)")
+    parser.add_argument("--attack-reward", type=float, default=0.0,
+                        help="Reward for pressing the attack button (default 0.0)")
     args = parser.parse_args()
 
     train_online(
@@ -1085,6 +1097,19 @@ def main():
         residual=args.residual,
         residual_alpha=args.residual_alpha,
         fighting_features=args.fighting_features,
+        reward_config=RewardConfig(
+            damage_dealt_scale=0.1,
+            damage_received_scale=-0.05,
+            ko_reward=1.0,
+            death_penalty=-1.0,
+            approach_reward=True,
+            approach_scale=0.002,
+            time_penalty_scale=args.time_penalty,
+            urgency_scale=args.urgency,
+            no_damage_penalty=args.no_damage_penalty,
+            proximity_scale=args.proximity,
+            attack_scale=args.attack_reward,
+        ) if any([args.time_penalty, args.urgency, args.no_damage_penalty, args.proximity, args.attack_reward]) else None,
     )
 
 
