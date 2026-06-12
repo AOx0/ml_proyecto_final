@@ -104,6 +104,7 @@ _ACTIONS: tuple[tuple[bool, bool, bool, bool], ...] = (
 # QTableBot
 # ---------------------------------------------------------------------------
 
+# ctx:annotate QTableBot
 class QTableBot(CharacterBrain):
     """Tabular Q-learning brain. Reuse one instance across matches to keep learning."""
 

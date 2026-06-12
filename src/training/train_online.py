@@ -47,8 +47,37 @@ import torch.nn.functional as F
 from torch.distributions import Bernoulli
 
 from smeshlite.env import SmeshLiteEnv
+from smeshlite.core.brain import CharacterBrain
 from src.baselines import DirectBCPolicyMLP, DirectBCPolicyGRU
 from src.wrappers import NormalizeObs, DenseReward
+
+
+def _make_opponent_brains(
+    opponents: str | list[str | CharacterBrain],
+    qtable_checkpoint: str | None = None,
+) -> list[tuple[str, CharacterBrain | str]]:
+    """Resolve opponent specs to (name, brain_or_string) pairs.
+
+    If a name starts with 'QTable', automatically create a QTableBot
+    with the provided checkpoint path.
+    """
+    if isinstance(opponents, str):
+        opponents = [opponents]
+
+    result = []
+    for opp in opponents:
+        if isinstance(opp, CharacterBrain):
+            name = getattr(opp, 'BRAIN_NAME', opp.__class__.__name__)
+            result.append((name, opp))
+        elif isinstance(opp, str) and opp.startswith('QTable'):
+            # Auto-create QTableBot with checkpoint
+            from agents.qtable_bot import QTableBot
+            ckpt = qtable_checkpoint or 'vendor/smeshlite/agents/checkpoints/qtable_bot_roundrobin.json'
+            bot = QTableBot(q_table_path=ckpt, epsilon=0.0, alpha=0.0)
+            result.append((opp, bot))
+        else:
+            result.append((opp, opp))  # string name for brain registry
+    return result
 
 
 # =========================================================================
@@ -237,6 +266,22 @@ class PolicyValueModel(nn.Module):
 # Training functions
 # =========================================================================
 
+def _make_env_for_opponent(
+    opponent: str | CharacterBrain,
+    dense_reward: bool = True,
+) -> gym.Env:
+    """Create a SmeshLiteEnv with a specific opponent brain."""
+    env = SmeshLiteEnv(
+        obs_mode="full",
+        action_mode="single",
+        render_mode="none",
+        opponent_brain=opponent,
+    )
+    if dense_reward:
+        env = DenseReward(env)
+    return env
+
+
 def collect_episodes(
     env: gym.Env,
     policy: PolicyWrapper,
@@ -244,11 +289,21 @@ def collect_episodes(
     obs_normalizer: NormalizeObs | None = None,
     explore: bool = True,
     gamma: float = 0.99,
+    opponent_envs: list[gym.Env] | None = None,
 ) -> list[EpisodeBuffer]:
-    """Collect episodes by running the policy in the environment."""
-    episodes = []
+    """Collect episodes by running the policy in the environment.
 
-    for _ in range(n_episodes):
+    When opponent_envs is provided (one env per opponent), episodes cycle
+    through the envs so the agent faces all opponents during collection.
+    """
+    episodes = []
+    n_envs = len(opponent_envs) if opponent_envs else 1
+
+    for ep_idx in range(n_episodes):
+        # Cycle through opponent envs
+        if opponent_envs:
+            env = opponent_envs[ep_idx % n_envs]
+
         buf = EpisodeBuffer()
         obs, info = env.reset()
         policy.reset_hidden()
@@ -428,14 +483,32 @@ def evaluate_winrate(
     policy: PolicyWrapper,
     n_matches: int = 10,
     obs_normalizer: NormalizeObs | None = None,
-) -> dict[str, int | float]:
-    """Evaluate the policy by playing matches and counting wins."""
+    opponent_envs: list[tuple[str, gym.Env]] | None = None,
+) -> dict[str, int | float | dict]:
+    """Evaluate the policy by playing matches and counting wins.
+
+    When opponent_envs is provided (list of (name, env) pairs), matches cycle
+    through opponents and per-opponent stats are also returned.
+    """
     wins = 0
     losses = 0
     draws = 0
     total_frames = 0
 
-    for _ in range(n_matches):
+    # Per-opponent tracking
+    per_opp: dict[str, dict[str, int]] = {}
+
+    n_envs = len(opponent_envs) if opponent_envs else 1
+
+    for m_idx in range(n_matches):
+        # Cycle through opponent envs
+        if opponent_envs:
+            opp_name, env = opponent_envs[m_idx % n_envs]
+            if opp_name not in per_opp:
+                per_opp[opp_name] = {"wins": 0, "losses": 0, "draws": 0}
+        else:
+            opp_name = None
+
         obs, info = env.reset()
         policy.reset_hidden()
         done = False
@@ -454,19 +527,31 @@ def evaluate_winrate(
         winner = info.get("winner")
         if winner == 0:
             wins += 1
+            if opp_name:
+                per_opp[opp_name]["wins"] += 1
         elif winner == 1:
             losses += 1
+            if opp_name:
+                per_opp[opp_name]["losses"] += 1
         else:
             draws += 1
+            if opp_name:
+                per_opp[opp_name]["draws"] += 1
 
     total = wins + losses + draws
-    return {
+    result = {
         "wins": wins,
         "losses": losses,
         "draws": draws,
         "win_rate": wins / max(total, 1),
         "avg_frames": total_frames / max(n_matches, 1),
     }
+    if per_opp:
+        result["per_opponent"] = {
+            name: {"win_rate": s["wins"] / max(s["wins"] + s["losses"] + s["draws"], 1), **s}
+            for name, s in per_opp.items()
+        }
+    return result
 
 
 # =========================================================================
@@ -478,6 +563,9 @@ def train_online(
     bc_checkpoint: str | None = None,
     jepa_checkpoint: str | None = None,
     opponent: str = "Smesh Bot",
+    opponents: list[str] | None = None,
+    qtable_checkpoint: str | None = None,
+    eval_opponents: list[str] | None = None,
     algorithm: str = "reinforce",
     policy_mode: str = "mlp",
     iterations: int = 50,
@@ -508,15 +596,25 @@ def train_online(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Build environment
-    env = SmeshLiteEnv(
-        obs_mode="full",
-        action_mode="single",
-        render_mode="none",
-        opponent_brain=opponent,
-    )
-    if dense_reward:
-        env = DenseReward(env)
+    # Resolve opponents
+    if opponents is None:
+        opponents = [opponent]
+    opp_brains = _make_opponent_brains(opponents, qtable_checkpoint)
+    opp_names = [name for name, _ in opp_brains]
+    print(f"Opponents: {opp_names}")
+
+    # Create one env per opponent for round-robin collection
+    train_envs = []
+    for opp_name, opp_spec in opp_brains:
+        env = _make_env_for_opponent(opp_spec, dense_reward=dense_reward)
+        train_envs.append(env)
+    # Primary env for legacy single-opponent calls
+    env = train_envs[0]
+
+    # Create eval envs
+    eval_opp_names = eval_opponents if eval_opponents else opp_names
+    eval_brains = _make_opponent_brains(eval_opp_names, qtable_checkpoint)
+    eval_envs = [(name, _make_env_for_opponent(spec, dense_reward=dense_reward)) for name, spec in eval_brains]
 
     obs_dim = 53  # full mode
 
@@ -708,20 +806,21 @@ def train_online(
 
     policy_wrapper = PolicyWrapper(model, mode=policy_mode, device=device)
 
-    # Curriculum opponent switch
+    # Curriculum is superseded by multi-opponent mode but still supported
+    # when a single opponent is used
     current_opponent = opponent
     curriculum_switched = False
-    if curriculum_opponent is not None:
-        # Start with the easier opponent
+    curriculum_active = curriculum_opponent is not None and len(opp_brains) == 1
+    if curriculum_active:
         if curriculum_opponent != opponent:
             current_opponent = curriculum_opponent
             print(f"\nCurriculum: starting vs {current_opponent!r}, switching to {opponent!r} at iter {curriculum_switch_iter}")
         else:
             print(f"\nCurriculum: opponent switch at iter {curriculum_switch_iter}, but target == start opponent, no switch needed")
-            curriculum_opponent = None
+            curriculum_active = False
 
     print(f"\nStarting online training:")
-    print(f"  algorithm={algorithm}, opponent={current_opponent!r}, policy={policy_mode}")
+    print(f"  algorithm={algorithm}, opponents={opp_names}, policy={policy_mode}")
     print(f"  iterations={iterations}, episodes_per_iter={episodes_per_iter}")
     total_params = sum(p.numel() for p in model.parameters())
     if value_head is not None:
@@ -734,23 +833,17 @@ def train_online(
     for it in range(1, iterations + 1):
         it_start = time.time()
 
-        # Curriculum: switch opponent at specified iteration
-        if curriculum_opponent is not None and not curriculum_switched and it >= curriculum_switch_iter:
+        # Curriculum: switch opponent at specified iteration (single-opponent mode only)
+        if curriculum_active and not curriculum_switched and it >= curriculum_switch_iter:
             old_opp = current_opponent
-            current_opponent = opponent  # switch to the harder opponent
+            current_opponent = opponent
             curriculum_switched = True
-            env.close()
-            env = SmeshLiteEnv(
-                obs_mode="full",
-                action_mode="single",
-                render_mode="none",
-                opponent_brain=current_opponent,
-            )
-            if dense_reward:
-                env = DenseReward(env)
+            train_envs[0].close()
+            train_envs[0] = _make_env_for_opponent(current_opponent, dense_reward=dense_reward)
+            eval_envs = [(current_opponent, _make_env_for_opponent(current_opponent, dense_reward=dense_reward))]
             print(f"\n  *** Curriculum switch at iter {it}: {old_opp!r} -> {current_opponent!r} ***")
 
-        # Collect episodes
+        # Collect episodes (round-robin across opponents)
         model.train()
         if value_head is not None:
             value_head.train()
@@ -763,6 +856,7 @@ def train_online(
             obs_normalizer=obs_normalizer,
             explore=True,
             gamma=gamma,
+            opponent_envs=train_envs if len(train_envs) > 1 else None,
         )
 
         # Update policy
@@ -786,6 +880,7 @@ def train_online(
                 env, policy_wrapper,
                 n_matches=eval_matches,
                 obs_normalizer=obs_normalizer,
+                opponent_envs=eval_envs if len(eval_envs) > 1 else None,
             )
             win_rate = eval_stats["win_rate"]
 
@@ -804,7 +899,7 @@ def train_online(
                     "iteration": it,
                     "win_rate": win_rate,
                     "algorithm": algorithm,
-                    "opponent": current_opponent,
+                    "opponent": ",".join(opp_names),
                     "jepa_checkpoint": jepa_checkpoint,
                     "unfreeze_encoder": unfreeze_encoder,
                     "encoder_lr": encoder_lr,
@@ -821,12 +916,17 @@ def train_online(
                 torch.save(ckpt_data, output_dir / "best.pt")
 
             elapsed = time.time() - t_start
+            per_opp_str = ""
+            if "per_opponent" in eval_stats:
+                per_opp_str = "  " + "  ".join(
+                    f"{name}:{s['win_rate']:.0%}" for name, s in eval_stats["per_opponent"].items()
+                )
             print(
                 f"  Iter {it}/{iterations} ({collect_time:.1f}s): "
                 f"loss={stats.get('loss', stats.get('policy_loss', 0)):.4f}  "
                 f"reward={stats['total_reward']:.1f}  "
                 f"steps={stats['total_steps']}  "
-                f"win_rate={win_rate:.0%}{improved}  "
+                f"win_rate={win_rate:.0%}{improved}{per_opp_str}  "
                 f"total={elapsed:.0f}s"
             )
         else:
@@ -847,6 +947,7 @@ def train_online(
         env, policy_wrapper,
         n_matches=20,
         obs_normalizer=obs_normalizer,
+        opponent_envs=eval_envs if len(eval_envs) > 1 else None,
     )
 
     # Save final checkpoint
@@ -859,7 +960,7 @@ def train_online(
         "iteration": iterations,
         "win_rate": final_stats["win_rate"],
         "algorithm": algorithm,
-        "opponent": current_opponent,
+        "opponent": ",".join(opp_names),
         "jepa_checkpoint": jepa_checkpoint,
         "unfreeze_encoder": unfreeze_encoder,
         "encoder_lr": encoder_lr,
@@ -877,10 +978,16 @@ def train_online(
     print(f"\nTraining complete!")
     print(f"  Final: {final_stats['wins']}/{final_stats['wins']+final_stats['losses']+final_stats['draws']} wins "
           f"({final_stats['win_rate']:.0%} win rate)")
+    if "per_opponent" in final_stats:
+        for name, s in final_stats["per_opponent"].items():
+            print(f"    vs {name}: {s['win_rate']:.0%}")
     print(f"  Best win rate: {best_win_rate:.0%}")
     print(f"  Checkpoints: {output_dir}")
 
-    env.close()
+    for e in train_envs:
+        e.close()
+    for _, e in eval_envs:
+        e.close()
     return model
 
 
@@ -896,6 +1003,13 @@ def main():
                         help="JEPA+BC checkpoint to initialize from (optional, overrides --bc-checkpoint)")
     parser.add_argument("--opponent", type=str, default="Smesh Bot",
                         help="Opponent brain name (default: Smesh Bot)")
+    parser.add_argument("--opponents", type=str, default=None,
+                        help="Comma-separated list of opponent brain names for round-robin training (overrides --opponent). "
+                             "Use 'QTable-Smesh' or 'QTable-RR' for pre-trained QTableBot opponents.")
+    parser.add_argument("--qtable-checkpoint", type=str, default=None,
+                        help="Checkpoint path for QTableBot opponents (default: vendor/smeshlite/agents/checkpoints/qtable_bot_roundrobin.json)")
+    parser.add_argument("--eval-opponents", type=str, default=None,
+                        help="Comma-separated opponent names for evaluation (default: same as --opponents)")
     parser.add_argument("--algorithm", choices=["reinforce", "a2c"], default="reinforce",
                         help="RL algorithm (default: reinforce)")
     parser.add_argument("--policy-mode", choices=["mlp", "gru"], default="mlp",
@@ -938,6 +1052,9 @@ def main():
         bc_checkpoint=args.bc_checkpoint,
         jepa_checkpoint=args.jepa_checkpoint,
         opponent=args.opponent,
+        opponents=[s.strip() for s in args.opponents.split(',')] if args.opponents else None,
+        qtable_checkpoint=args.qtable_checkpoint,
+        eval_opponents=[s.strip() for s in args.eval_opponents.split(',')] if args.eval_opponents else None,
         algorithm=args.algorithm,
         policy_mode=args.policy_mode,
         iterations=args.iterations,

@@ -143,6 +143,7 @@ _ACTIONS: tuple[tuple[bool, bool, bool, bool], ...] = (
 # DeepQBot
 # ---------------------------------------------------------------------------
 
+# ctx:annotate DeepQBot
 class DeepQBot(CharacterBrain):
     """DQN brain (PyTorch MLP). Reuse one instance across matches to keep learning."""
 
