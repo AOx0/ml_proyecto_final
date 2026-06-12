@@ -104,6 +104,12 @@ class RewardConfig:
     approach_reward: bool = False         # reward for moving toward opponent
     approach_scale: float = 0.001        # scale for approach reward
     time_alive_scale: float = 0.0        # reward per step alive
+    # --- Fighting-game-specific rewards ---
+    center_stage_scale: float = 0.0       # reward for being near center
+    edge_pressure_scale: float = 0.0     # reward for pushing opponent to edge
+    combo_scale: float = 0.0             # reward for consecutive hits within N frames
+    combo_window: int = 30               # max frames between hits to count as combo
+    hitstun_pressure_scale: float = 0.0  # reward when opponent is in hitstun/blockstun
 
 
 # ctx:annotate DenseReward
@@ -131,6 +137,7 @@ class DenseReward(gym.Wrapper):
         self._prev_damage = info.get("damage", [0.0] * n)
         self._prev_stocks = info.get("stocks", [3] * n)
         self._prev_obs = obs.copy()
+        self._recent_hit_frames = 0  # for combo detection
         return obs, info
 
     def step(self, action):
@@ -171,6 +178,47 @@ class DenseReward(gym.Wrapper):
                 prev_dist = abs(self._prev_obs[0] - self._prev_obs[12])
                 cur_dist = abs(obs[0] - obs[12])
                 dense_r += self.cfg.approach_scale * max(prev_dist - cur_dist, 0)
+
+        # --- Fighting-game-specific reward terms ---
+        if self._prev_obs is not None and obs.shape[0] >= 13:
+            # Center stage reward: being near center is advantageous
+            if self.cfg.center_stage_scale != 0.0:
+                # Stage center is typically at x=0 (obs[0] = self_x)
+                # Reward inversely proportional to distance from center
+                center_dist = abs(obs[0])  # self x distance from center
+                prev_center_dist = abs(self._prev_obs[0])
+                # Reward for moving toward center
+                dense_r += self.cfg.center_stage_scale * max(prev_center_dist - center_dist, 0)
+
+            # Edge pressure: push opponent toward stage edge
+            if self.cfg.edge_pressure_scale != 0.0:
+                # Opponent distance from center (obs[12] = opp_x)
+                opp_edge_dist = abs(obs[12])  # smaller = closer to center = safer
+                prev_opp_edge_dist = abs(self._prev_obs[12])
+                # Reward for pushing opponent away from center
+                dense_r += self.cfg.edge_pressure_scale * max(opp_edge_dist - prev_opp_edge_dist, 0)
+
+            # Combo reward: consecutive damage dealt within combo_window frames
+            if self.cfg.combo_scale != 0.0:
+                for j in range(1, n):
+                    dmg_dealt = cur_damage[j] - self._prev_damage[j]
+                    if dmg_dealt > 0:
+                        # Check if we hit recently (within combo_window frames)
+                        if self._recent_hit_frames > 0 and self._recent_hit_frames < self.cfg.combo_window:
+                            dense_r += self.cfg.combo_scale * dmg_dealt  # bonus for combo hit
+                        self._recent_hit_frames = 0  # reset counter on hit
+                self._recent_hit_frames += 1  # increment frame counter
+
+            # Hitstun pressure: opponent in hitstun/blockstun
+            if self.cfg.hitstun_pressure_scale != 0.0:
+                # Use obs to detect hitstun: opponent's action state can indicate stun
+                # Full obs layout: opp_action is at index 12+6=18 (action field)
+                # Action 7+ typically means hitstun/blockstun in SmeshLite
+                if obs.shape[0] >= 19:
+                    opp_action = int(round(obs[18]))  # opponent action enum
+                    # Actions 7+ in SmeshLite are hitstun/blockstun states
+                    if opp_action >= 7:
+                        dense_r += self.cfg.hitstun_pressure_scale
 
         dense_r += self.cfg.time_alive_scale
 

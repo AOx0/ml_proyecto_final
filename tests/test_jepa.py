@@ -30,6 +30,8 @@ from src.models.jepa import (
     SmeshPredictor,
     VICRegLoss,
     SmeshJEPA,
+    OpponentHead,
+    AuxiliaryHead,
 )
 from src.models.dataset import SmeshTrajectoryDataset
 from src.training.train_policy import (
@@ -433,3 +435,157 @@ class TestJEPABrain:
         brain._hidden = torch.randn(1, 1, 64)
         brain.reset_hidden()
         assert brain._hidden is None
+
+
+# -----------------------------------------------------------------------
+# OpponentHead
+# -----------------------------------------------------------------------
+
+class TestOpponentHead:
+
+    def test_forward_shape(self):
+        head = OpponentHead(latent_dim=64, hidden_dim=32)
+        z = torch.randn(8, 64)
+        logits = head(z)
+        assert logits.shape == (8, 4)
+
+    def test_bce_loss_works(self):
+        head = OpponentHead(latent_dim=64, hidden_dim=32)
+        z = torch.randn(8, 64)
+        target = torch.randint(0, 2, (8, 4)).float()
+        logits = head(z)
+        loss = torch.nn.functional.binary_cross_entropy_with_logits(logits, target)
+        assert torch.isfinite(loss)
+        loss.backward()
+        for p in head.parameters():
+            assert p.grad is not None
+
+
+class TestSmeshJEPACOpponent:
+    """Test SmeshJEPA with opponent head enabled."""
+
+    def test_opponent_weight_forward(self):
+        model = SmeshJEPA(
+            obs_dim=53, action_dim=8, latent_dim=32, hidden_dim=64,
+            encoder_mode="mlp", multi_step_weights={1: 1.0},
+            aux_weight=1.0, opponent_weight=1.0,
+        )
+        obs_seq = torch.randn(2, 8, 53)
+        actions = torch.randn(2, 8, 8)
+        result = model(obs_seq, actions)
+        assert torch.isfinite(result["loss"])
+        assert "opponent_loss" in result
+        assert result["opponent_loss"] > 0
+
+    def test_no_opponent_when_disabled(self):
+        model = SmeshJEPA(
+            obs_dim=53, action_dim=8, latent_dim=32, hidden_dim=64,
+            encoder_mode="mlp", multi_step_weights={1: 1.0},
+            opponent_weight=0.0,
+        )
+        assert model.opponent_head is None
+        obs_seq = torch.randn(2, 8, 53)
+        actions = torch.randn(2, 8, 8)
+        result = model(obs_seq, actions)
+        assert result["opponent_loss"] == 0.0
+
+
+# -----------------------------------------------------------------------
+# LatentPlanner with opponent head + gradient mode
+# -----------------------------------------------------------------------
+
+class TestLatentPlannerOpponent:
+    """Test LatentPlanner with opponent head and gradient planning mode."""
+
+    def _make_planner(self, planning_mode="cem", **kwargs):
+        from src.planning.latent_mpc import LatentPlanner, RewardHead, ValueHeadLatent
+        encoder = SmeshEncoder(obs_dim=53, latent_dim=64, mode="mlp")
+        predictor = SmeshPredictor(latent_dim=64, action_dim=8)
+        reward_head = RewardHead(latent_dim=64)
+        value_head = ValueHeadLatent(latent_dim=64)
+        opp_head = OpponentHead(latent_dim=64, hidden_dim=32)
+        return LatentPlanner(
+            encoder=encoder, predictor=predictor, reward_head=reward_head,
+            value_head=value_head, opponent_head=opp_head,
+            horizon=3, n_samples=64, n_elites=8, n_iterations=2,
+            planning_mode=planning_mode, **kwargs,
+        )
+
+    def test_cem_with_opponent_head(self):
+        planner = self._make_planner(planning_mode="cem")
+        obs = np.random.randn(53).astype(np.float32)
+        action = planner.plan(obs)
+        assert action.shape == (4,)
+        assert action.dtype == np.int8
+
+    def test_cem_without_opponent_head(self):
+        from src.planning.latent_mpc import LatentPlanner, RewardHead
+        encoder = SmeshEncoder(obs_dim=53, latent_dim=64, mode="mlp")
+        predictor = SmeshPredictor(latent_dim=64, action_dim=8)
+        reward_head = RewardHead(latent_dim=64)
+        planner = LatentPlanner(
+            encoder=encoder, predictor=predictor, reward_head=reward_head,
+            horizon=3, n_samples=64, n_elites=8, n_iterations=2,
+        )
+        obs = np.random.randn(53).astype(np.float32)
+        action = planner.plan(obs)
+        assert action.shape == (4,)
+
+    def test_gradient_planning(self):
+        planner = self._make_planner(planning_mode="gradient", gradient_steps=3, gradient_lr=0.1)
+        obs = np.random.randn(53).astype(np.float32)
+        action = planner.plan(obs)
+        assert action.shape == (4,)
+        assert action.dtype == np.int8
+
+    def test_reset(self):
+        planner = self._make_planner()
+        obs = np.random.randn(53).astype(np.float32)
+        planner.plan(obs)
+        planner.reset()
+        assert planner._hidden is None
+
+
+# -----------------------------------------------------------------------
+# ResidualHead (ResFiT)
+# -----------------------------------------------------------------------
+
+class TestResidualHead:
+
+    def test_forward_shape(self):
+        from src.training.train_online import ResidualHead
+        head = ResidualHead(latent_dim=64, hidden_dim=32, n_actions=4, alpha=1.0)
+        z = torch.randn(8, 64)
+        residual = head(z)
+        assert residual.shape == (8, 4)
+
+    def test_residual_bounded(self):
+        """Output should be bounded by alpha."""
+        from src.training.train_online import ResidualHead
+        head = ResidualHead(latent_dim=64, hidden_dim=32, n_actions=4, alpha=1.0)
+        z = torch.randn(100, 64)
+        with torch.no_grad():
+            residual = head(z)
+        assert residual.abs().max().item() <= 1.0 + 1e-6, f"Residual should be <= alpha, got {residual.abs().max().item()}"
+
+    def test_alpha_controls_magnitude(self):
+        from src.training.train_online import ResidualHead
+        head_small = ResidualHead(latent_dim=64, hidden_dim=32, n_actions=4, alpha=0.5)
+        head_large = ResidualHead(latent_dim=64, hidden_dim=32, n_actions=4, alpha=3.0)
+        z = torch.randn(100, 64)
+        with torch.no_grad():
+            r_small = head_small(z)
+            r_large = head_large(z)
+        assert r_small.abs().max().item() <= 0.5 + 1e-6
+        assert r_large.abs().max().item() <= 3.0 + 1e-6
+
+    def test_backward_works(self):
+        from src.training.train_online import ResidualHead
+        head = ResidualHead(latent_dim=64, hidden_dim=32, n_actions=4, alpha=1.0)
+        z = torch.randn(4, 64, requires_grad=True)
+        residual = head(z)
+        loss = residual.sum()
+        loss.backward()
+        assert z.grad is not None
+        for p in head.parameters():
+            assert p.grad is not None

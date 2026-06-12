@@ -72,17 +72,17 @@ class ValueHeadLatent(nn.Module):
 
 # ctx:annotate LatentPlanner
 class LatentPlanner:
-    """CEM-based MPC planner in JEPA latent space.
+    """MPC planner in JEPA latent space.
 
-    At each call:
-      1. Sample N candidate action sequences of length H
-      2. Roll out each in latent space using the predictor
-      3. Score using reward head (cumulative) + terminal value
-      4. Refine via CEM: keep top K elites, refit distribution
-      5. Return best first action
+    Supports two planning modes:
+      1. CEM (gradient-free): Cross-Entropy Method with Bernoulli sampling
+      2. Gradient-based (Dream-MPC, Spieler 2026): backprop through
+         the differentiable predictor to optimize action sequences.
 
-    For MultiBinary(4): 16 possible actions per step.
-    CEM samples from independent Bernoulli per button per step.
+    For gradient-based: uses continuous relaxation (sigmoid) during
+    optimization, then rounds to binary at execution. Initializes from
+    BC policy output if available, then gradient-descends on cumulative
+    predicted reward.
     """
 
     ALL_ACTIONS = None  # precomputed (16, 4) all binary combos
@@ -93,18 +93,31 @@ class LatentPlanner:
         predictor: nn.Module,
         reward_head: nn.Module,
         value_head: ValueHeadLatent | None = None,
+        opponent_head: nn.Module | None = None,
         horizon: int = 5,
         n_samples: int = 256,
         n_elites: int = 32,
         n_iterations: int = 3,
         gamma: float = 0.99,
         device: str = "cpu",
+        planning_mode: str = "cem",  # "cem" or "gradient"
+        gradient_steps: int = 10,
+        gradient_lr: float = 0.1,
     ) -> None:
         self.encoder = encoder
         self.predictor = predictor
         self.reward_head = reward_head
         self.value_head = value_head
+        self.opponent_head = opponent_head
         self.horizon = horizon
+        self.n_samples = n_samples
+        self.n_elites = n_elites
+        self.n_iterations = n_iterations
+        self.gamma = gamma
+        self.device = device
+        self.planning_mode = planning_mode
+        self.gradient_steps = gradient_steps
+        self.gradient_lr = gradient_lr
         self.n_samples = n_samples
         self.n_elites = n_elites
         self.n_iterations = n_iterations
@@ -129,16 +142,15 @@ class LatentPlanner:
 
     @torch.no_grad()
     def plan(self, obs: np.ndarray, obs_mean: np.ndarray | None = None, obs_std: np.ndarray | None = None) -> np.ndarray:
-        """Plan best first action given current observation.
+        """Plan best first action given current observation."""
+        if self.planning_mode == "gradient":
+            return self._plan_gradient(obs, obs_mean, obs_std)
+        else:
+            return self._plan_cem(obs, obs_mean, obs_std)
 
-        Args:
-            obs: (53,) raw observation
-            obs_mean: (53,) normalization mean (optional)
-            obs_std: (53,) normalization std (optional)
-
-        Returns:
-            action: (4,) binary action
-        """
+    @torch.no_grad()
+    def _plan_cem(self, obs: np.ndarray, obs_mean: np.ndarray | None = None, obs_std: np.ndarray | None = None) -> np.ndarray:
+        """CEM-based MPC planning (gradient-free)."""
         # Normalize and encode
         obs_t = torch.from_numpy(obs).float().to(self.device)
         if obs_mean is not None:
@@ -174,12 +186,20 @@ class LatentPlanner:
 
                 # Predict next latent given current z and action
                 # For P0-only actions: we need to pad to action_dim=8
-                # (P0 actions are the first 4 bits, P1 is opponent's -- we don't know it)
-                # Option 1: use only P0 actions (4 bits) and train predictor on P0-only
-                # Option 2: assume P1 does nothing (zeros for P1)
-                # We use option 2 for simplicity: pad P1 with zeros
+                # (P0 actions are the first 4 bits, P1 is opponent's)
+                # With opponent head: predict P1 actions from z instead of using zeros
                 action_h = sequences[:, h, :]  # (N, 4) P0 actions
-                action_full = F.pad(action_h, (0, 4), value=0.0)  # (N, 8) P1=zeros
+                if self.opponent_head is not None:
+                    # Predict P1 actions from current latent
+                    p1_logits = self.opponent_head(z_current)  # (N, 4)
+                    p1_probs = torch.sigmoid(p1_logits)  # (N, 4) probabilities
+                    # Use deterministic P1 actions (argmax) so all N trajectories
+                    # face the same opponent, making CEM comparison fair
+                    p1_action = (p1_probs > 0.5).float()  # (N, 4) deterministic
+                    action_full = torch.cat([action_h, p1_action], dim=-1)  # (N, 8)
+                else:
+                    # Fallback: assume P1 does nothing
+                    action_full = F.pad(action_h, (0, 4), value=0.0)  # (N, 8) P1=zeros
                 z_current = self.predictor(z_current, action_full)
 
             # Terminal value
@@ -200,6 +220,98 @@ class LatentPlanner:
 
         # Save distribution for next step (shift left by 1, new step at end = 0.5)
         self._probs = torch.cat([probs[1:], torch.ones(1, 4, device=self.device) * 0.5], dim=0)
+
+        return best_first.cpu().numpy().astype(np.int8)
+
+    def _plan_gradient(self, obs: np.ndarray, obs_mean: np.ndarray | None = None, obs_std: np.ndarray | None = None) -> np.ndarray:
+        """Gradient-based MPC planning (Dream-MPC, Spieler 2026).
+
+        Uses continuous relaxation of binary actions, backpropagates
+        through the predictor to optimize the action sequence.
+        Much more sample-efficient than CEM for binary actions.
+        """
+        # We need gradient computation for planning - use enable_grad
+        # in case we're inside a no_grad context from the caller
+        with torch.enable_grad():
+            return self._plan_gradient_inner(obs, obs_mean, obs_std)
+
+    def _plan_gradient_inner(self, obs: np.ndarray, obs_mean: np.ndarray | None = None, obs_std: np.ndarray | None = None) -> np.ndarray:
+        # Normalize and encode
+        obs_t = torch.from_numpy(obs).float().to(self.device)
+        if obs_mean is not None:
+            obs_t = (obs_t - torch.from_numpy(obs_mean).float().to(self.device)) / \
+                    (torch.from_numpy(obs_std).float().to(self.device) + 1e-8)
+
+        # Encode (no grad needed for encoder -- we optimize action logits only)
+        with torch.no_grad():
+            if self.encoder.mode == "gru":
+                z, self._hidden = self.encoder(obs_t.unsqueeze(0).unsqueeze(0), self._hidden)
+                z = z.squeeze(0).squeeze(0)  # (latent_dim,)
+            else:
+                z = self.encoder(obs_t.unsqueeze(0))[0].squeeze(0)  # (latent_dim,)
+
+        # Initialize action sequence from previous CEM distribution (warm start)
+        # Use continuous params: logits that get passed through sigmoid
+        action_logits = torch.logit(self._probs.clamp(0.05, 0.95))  # (H, 4)
+        action_logits = action_logits.detach().clone().requires_grad_(True)
+
+        # Ensure predictor and reward head allow gradient flow
+        self.predictor.train()
+        self.reward_head.train()
+        if self.opponent_head is not None:
+            self.opponent_head.train()
+
+        optimizer = torch.optim.SGD([action_logits], lr=self.gradient_lr)
+
+        for grad_step in range(self.gradient_steps):
+            optimizer.zero_grad()
+
+            # Convert logits to continuous actions via sigmoid
+            action_probs = torch.sigmoid(action_logits)  # (H, 4) in (0, 1)
+
+            # Roll out in latent space - z is detached (no encoder grad needed)
+            # but the predictor/reward chain must retain grad for action_logits
+            z_current = z.unsqueeze(0).clone()  # (1, latent_dim) - leaf, no grad
+            cumulative_reward = torch.tensor(0.0, device=self.device)
+
+            for h in range(self.horizon):
+                # Predict reward at current latent
+                r = self.reward_head(z_current).squeeze()  # scalar
+                cumulative_reward = cumulative_reward + (self.gamma ** h) * r
+
+                # Build full action: P0 continuous + P1 prediction
+                action_h = action_probs[h:h+1, :]  # (1, 4) continuous
+                if self.opponent_head is not None:
+                    p1_probs = torch.sigmoid(self.opponent_head(z_current))  # (1, 4)
+                    action_full = torch.cat([action_h, p1_probs], dim=-1)  # (1, 8)
+                else:
+                    action_full = F.pad(action_h, (0, 4), value=0.0)  # (1, 8)
+
+                z_current = self.predictor(z_current, action_full)
+
+            # Terminal value
+            if self.value_head is not None:
+                self.value_head.train()
+                cumulative_reward = cumulative_reward + (self.gamma ** self.horizon) * self.value_head(z_current).squeeze()
+
+            # Maximize cumulative reward = minimize negative reward
+            loss = -cumulative_reward
+            loss.backward()
+            optimizer.step()
+
+        # Put models back in eval mode
+        self.predictor.eval()
+        self.reward_head.eval()
+        if self.opponent_head is not None:
+            self.opponent_head.eval()
+
+        # Extract best first action (round to binary)
+        best_probs = torch.sigmoid(action_logits[0])  # (4,)
+        best_first = (best_probs > 0.5).float()  # (4,) binary
+
+        # Save distribution for next step warm start
+        new_probs = torch.sigmoid(action_logits).detach()
+        self._probs = torch.cat([new_probs[1:], torch.ones(1, 4, device=self.device) * 0.5], dim=0)
 
         return best_first.cpu().numpy().astype(np.int8)
 
@@ -228,6 +340,9 @@ class JEPAMPCBrain:
         n_iterations: int = 3,
         gamma: float = 0.99,
         device: str = "cpu",
+        planning_mode: str = "cem",
+        gradient_steps: int = 10,
+        gradient_lr: float = 0.1,
     ) -> None:
         import torch
         from src.models.jepa import SmeshEncoder, SmeshPredictor
@@ -267,6 +382,24 @@ class JEPAMPCBrain:
         self.obs_mean = ckpt.get("obs_mean")
         self.obs_std = ckpt.get("obs_std")
 
+        # Build opponent head (optional, for opponent modeling in MPC)
+        self.opponent_head = None
+        opp_state = ckpt.get("opponent_head_state_dict", {})
+        if opp_state:
+            from src.models.jepa import OpponentHead
+            # Derive hidden_dim from state dict
+            opp_hidden = 32  # default
+            w0 = opp_state.get("net.0.weight")
+            if w0 is not None:
+                opp_hidden = w0.shape[0]
+            self.opponent_head = OpponentHead(
+                latent_dim=cfg["latent_dim"],
+                hidden_dim=opp_hidden,
+            ).to(device)
+            self.opponent_head.load_state_dict(opp_state)
+            self.opponent_head.eval()
+            print(f"  Loaded opponent head from {jepa_checkpoint} (hidden_dim={opp_hidden})")
+
         # Build reward head
         self.reward_head = RewardHead(latent_dim=cfg["latent_dim"]).to(device)
         if reward_checkpoint is not None:
@@ -289,12 +422,16 @@ class JEPAMPCBrain:
             predictor=self.predictor,
             reward_head=self.reward_head,
             value_head=self.value_head,
+            opponent_head=self.opponent_head,
             horizon=horizon,
             n_samples=n_samples,
             n_elites=n_elites,
             n_iterations=n_iterations,
             gamma=gamma,
             device=device,
+            planning_mode=planning_mode,
+            gradient_steps=gradient_steps,
+            gradient_lr=gradient_lr,
         )
 
         self.device = device

@@ -187,6 +187,33 @@ class ValueHead(nn.Module):
         return self.net(obs).squeeze(-1)
 
 
+# ctx:annotate ResidualHead
+class ResidualHead(nn.Module):
+    """Lightweight residual policy correction (ResFiT, Ankile 2025).
+
+    Freezes the BC base policy and learns a small per-step residual
+    that gets added to the BC action logits. Only ~500 parameters,
+    preventing the policy from deviating far from BC behavior.
+
+    final_logits = bc_logits + alpha * residual(z)
+    where alpha controls the maximum magnitude of corrections.
+    """
+
+    def __init__(self, latent_dim: int = 64, hidden_dim: int = 32, n_actions: int = 4, alpha: float = 1.0):
+        super().__init__()
+        self.alpha = alpha
+        self.net = nn.Sequential(
+            nn.Linear(latent_dim, hidden_dim),
+            nn.GELU(),
+            nn.Linear(hidden_dim, n_actions),
+            nn.Tanh(),  # bounded in [-1, 1], so residual magnitude <= alpha
+        )
+
+    def forward(self, z: torch.Tensor) -> torch.Tensor:
+        """Returns (B, n_actions) residual corrections bounded by alpha."""
+        return self.alpha * self.net(z)
+
+
 # =========================================================================
 # Composable policy + value model
 # =========================================================================
@@ -472,6 +499,8 @@ def train_online(
     curriculum_switch_iter: int = 10,
     encoder_lr: float | None = None,
     unfreeze_encoder: bool = False,
+    residual: bool = False,
+    residual_alpha: float = 1.0,
 ):
     """Online RL fine-tuning loop with BC initialization."""
     import gymnasium as gym
@@ -539,10 +568,11 @@ def train_online(
         # We'll use a custom wrapper that encodes obs then runs policy head
         class JEPAOnlinePolicy(nn.Module):
             """Flat policy interface for online RL: obs -> (4,) logits."""
-            def __init__(self, encoder, policy_head):
+            def __init__(self, encoder, policy_head, residual_head=None):
                 super().__init__()
                 self.encoder = encoder
                 self.policy_head = policy_head
+                self.residual_head = residual_head
                 self._hidden = None
 
             def forward(self, obs):
@@ -556,12 +586,27 @@ def train_online(
                         z, _ = self.encoder(obs)
                 else:
                     z, _ = self.encoder(obs)
-                return self.policy_head(z)
+                base_logits = self.policy_head(z)
+                if self.residual_head is not None:
+                    base_logits = base_logits + self.residual_head(z)
+                return base_logits
 
             def reset_hidden(self):
                 self._hidden = None
 
-        model = JEPAOnlinePolicy(encoder, policy_head)
+        # Add residual head if requested (ResFiT)
+        residual_head = None
+        if residual:
+            residual_head = ResidualHead(
+                latent_dim=cfg["latent_dim"],
+                hidden_dim=32,
+                n_actions=4,
+                alpha=residual_alpha,
+            ).to(device)
+            n_res_params = sum(p.numel() for p in residual_head.parameters())
+            print(f"Added ResidualHead: {n_res_params} params, alpha={residual_alpha}")
+
+        model = JEPAOnlinePolicy(encoder, policy_head, residual_head)
         # Always use "jepa" mode for PolicyWrapper so it uses the flat interface
         policy_mode = "jepa"
         print(f"Loaded JEPA+BC checkpoint: {jepa_checkpoint}")
@@ -608,7 +653,23 @@ def train_online(
 
     # Optimizer with optional differential LR for encoder during A2C
     is_jepa_model = jepa_checkpoint is not None
-    if is_jepa_model and unfreeze_encoder and algorithm == "a2c":
+
+    # When using residual mode, freeze BC base and only train residual + value
+    if residual and is_jepa_model:
+        # Freeze encoder and policy head (BC base)
+        for p in model.encoder.parameters():
+            p.requires_grad = False
+        for p in model.policy_head.parameters():
+            p.requires_grad = False
+        # Only residual head and value head are trainable
+        trainable_params = list(model.residual_head.parameters())
+        if value_head is not None:
+            trainable_params += list(value_head.parameters())
+        optimizer = torch.optim.AdamW(trainable_params, lr=lr, weight_decay=1e-4)
+        n_bc = sum(p.numel() for p in model.policy_head.parameters()) + sum(p.numel() for p in model.encoder.parameters())
+        n_res = sum(p.numel() for p in model.residual_head.parameters())
+        print(f"Residual mode: {n_bc:,} BC params frozen, {n_res:,} residual params trainable")
+    elif is_jepa_model and unfreeze_encoder and algorithm == "a2c":
         enc_lr = encoder_lr if encoder_lr is not None else lr * 0.1
         encoder_params = list(model.encoder.parameters())
         policy_params = list(model.policy_head.parameters())
@@ -747,12 +808,15 @@ def train_online(
                     "jepa_checkpoint": jepa_checkpoint,
                     "unfreeze_encoder": unfreeze_encoder,
                     "encoder_lr": encoder_lr,
+                    "residual": residual,
                 }
                 if obs_mean is not None:
                     ckpt_data["obs_mean"] = obs_mean
                     ckpt_data["obs_std"] = obs_std
                 if value_head is not None:
                     ckpt_data["value_head_state_dict"] = value_head.state_dict()
+                if residual and hasattr(model, 'residual_head') and model.residual_head is not None:
+                    ckpt_data["residual_head_state_dict"] = model.residual_head.state_dict()
 
                 torch.save(ckpt_data, output_dir / "best.pt")
 
@@ -799,12 +863,15 @@ def train_online(
         "jepa_checkpoint": jepa_checkpoint,
         "unfreeze_encoder": unfreeze_encoder,
         "encoder_lr": encoder_lr,
+        "residual": residual,
     }
     if obs_mean is not None:
         ckpt_data["obs_mean"] = obs_mean
         ckpt_data["obs_std"] = obs_std
     if value_head is not None:
         ckpt_data["value_head_state_dict"] = value_head.state_dict()
+    if residual and hasattr(model, 'residual_head') and model.residual_head is not None:
+        ckpt_data["residual_head_state_dict"] = model.residual_head.state_dict()
     torch.save(ckpt_data, output_dir / "final.pt")
 
     print(f"\nTraining complete!")
@@ -861,6 +928,10 @@ def main():
                         help="Unfreeze JEPA encoder during online RL (backprop through encoder)")
     parser.add_argument("--encoder-lr", type=float, default=None,
                         help="Separate LR for encoder when --unfreeze-encoder (default: lr*0.1)")
+    parser.add_argument("--residual", action="store_true",
+                        help="Use ResFiT residual policy (freeze BC base, train lightweight residual)")
+    parser.add_argument("--residual-alpha", type=float, default=1.0,
+                        help="Max magnitude of residual corrections (default: 1.0)")
     args = parser.parse_args()
 
     train_online(
@@ -887,6 +958,8 @@ def main():
         curriculum_switch_iter=args.curriculum_switch_iter,
         unfreeze_encoder=args.unfreeze_encoder,
         encoder_lr=args.encoder_lr,
+        residual=args.residual,
+        residual_alpha=args.residual_alpha,
     )
 
 

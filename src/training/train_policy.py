@@ -36,7 +36,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from src.models.jepa import SmeshJEPA, SmeshEncoder
+from src.models.jepa import SmeshJEPA, SmeshEncoder, OpponentHead
 from src.models.dataset import SmeshTrajectoryDataset
 
 
@@ -331,6 +331,7 @@ def _save_policy_checkpoint(
         },
         "obs_mean": obs_mean,
         "obs_std": obs_std,
+        "opponent_head_state_dict": None,  # placeholder, filled by JEPA training
     }
     torch.save(checkpoint, path)
     print(f"  Saved checkpoint: {path}")

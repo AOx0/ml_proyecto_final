@@ -42,6 +42,7 @@ def train_jepa(
     vicreg_weight: float = 0.1,
     multi_step_weights: dict | None = None,
     aux_weight: float = 0.0,
+    opponent_weight: float = 0.0,
     log_interval: int = 100,
     save_interval: int = 10,
     device: str = "cpu",
@@ -81,6 +82,7 @@ def train_jepa(
         vicreg_weight=vicreg_weight,
         multi_step_weights=multi_step_weights,
         aux_weight=aux_weight,
+        opponent_weight=opponent_weight,
     ).to(device)
 
     params = model.count_parameters()
@@ -127,16 +129,20 @@ def train_jepa(
             epoch_aux = result.get("aux_loss", 0.0)
             if isinstance(epoch_aux, torch.Tensor):
                 epoch_aux = epoch_aux.item()
+            epoch_opp = result.get("opponent_loss", 0.0)
+            if isinstance(epoch_opp, torch.Tensor):
+                epoch_opp = epoch_opp.item()
             n_batches += 1
             global_step += 1
 
             if global_step % log_interval == 0:
                 aux_str = f" aux={epoch_aux:.4f}" if aux_weight > 0 else ""
+                opp_str = f" opp={epoch_opp:.4f}" if opponent_weight > 0 else ""
                 print(
                     f"  step {global_step}: loss={loss.item():.4f} "
                     f"pred={result['pred_loss'].item():.4f} "
                     f"vicreg={result['vicreg_loss'].item():.4f}"
-                    f"{aux_str} "
+                    f"{aux_str}{opp_str} "
                     f"steps={result['pred_losses']}"
                 )
 
@@ -178,6 +184,8 @@ def _save_checkpoint(
         "epoch": epoch,
         "loss": loss,
         "model_state_dict": model.state_dict(),
+        "encoder_state_dict": model.encoder.state_dict(),
+        "predictor_state_dict": model.predictor.state_dict(),
         "encoder_config": {
             "obs_dim": model.encoder.obs_dim,
             "latent_dim": model.encoder.latent_dim,
@@ -186,9 +194,15 @@ def _save_checkpoint(
         },
         "action_dim": model.action_dim,
         "aux_weight": model.aux_weight,
+        "opponent_weight": model.opponent_weight,
         "obs_mean": obs_mean,
         "obs_std": obs_std,
     }
+    # Save optional heads
+    if model.aux_head is not None:
+        checkpoint["aux_head_state_dict"] = model.aux_head.state_dict()
+    if model.opponent_head is not None:
+        checkpoint["opponent_head_state_dict"] = model.opponent_head.state_dict()
     torch.save(checkpoint, path)
     print(f"  Saved checkpoint: {path}")
 
@@ -213,6 +227,8 @@ def main():
                         help="JSON dict of step:weight, e.g. '{\"1\": 1.0, \"4\": 0.5, \"16\": 0.25}'")
     parser.add_argument("--aux-weight", type=float, default=0.0,
                         help="Weight for auxiliary action prediction loss (0=disabled, try 0.5-2.0)")
+    parser.add_argument("--opponent-weight", type=float, default=0.0,
+                        help="Weight for opponent (P1) action prediction loss (0=disabled, try 0.5-2.0)")
     parser.add_argument("--log-interval", type=int, default=100)
     parser.add_argument("--save-interval", type=int, default=10)
     parser.add_argument("--device", default="cpu")
@@ -242,6 +258,7 @@ def main():
         vicreg_weight=args.vicreg_weight,
         multi_step_weights=msw,
         aux_weight=args.aux_weight,
+        opponent_weight=args.opponent_weight,
         log_interval=args.log_interval,
         save_interval=args.save_interval,
         device=args.device,

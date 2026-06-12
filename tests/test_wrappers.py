@@ -402,3 +402,91 @@ class TestComposition:
             if t or tr:
                 obs, _ = env.reset()
         env.close()
+
+
+# -----------------------------------------------------------------------
+# Enhanced RewardConfig
+# -----------------------------------------------------------------------
+
+class TestEnhancedRewardConfig:
+
+    def test_combo_reward_config(self):
+        """Combo reward config should have sensible defaults."""
+        cfg = RewardConfig(combo_scale=0.05, combo_window=30)
+        assert cfg.combo_scale == 0.05
+        assert cfg.combo_window == 30
+
+    def test_center_stage_config(self):
+        cfg = RewardConfig(center_stage_scale=0.001)
+        assert cfg.center_stage_scale == 0.001
+
+    def test_edge_pressure_config(self):
+        cfg = RewardConfig(edge_pressure_scale=0.001)
+        assert cfg.edge_pressure_scale == 0.001
+
+    def test_hitstun_pressure_config(self):
+        cfg = RewardConfig(hitstun_pressure_scale=0.001)
+        assert cfg.hitstun_pressure_scale == 0.001
+
+    def test_enhanced_reward_runs(self):
+        """Enhanced reward should run without errors."""
+        cfg = RewardConfig(
+            damage_dealt_scale=0.1,
+            damage_received_scale=-0.05,
+            ko_reward=1.0,
+            death_penalty=-1.0,
+            approach_reward=True,
+            approach_scale=0.002,
+            center_stage_scale=0.001,
+            edge_pressure_scale=0.001,
+            combo_scale=0.05,
+            combo_window=30,
+            hitstun_pressure_scale=0.001,
+        )
+        env = DenseReward(SmeshLiteEnv(obs_mode="full", action_mode="single"), cfg=cfg)
+        obs, _ = env.reset()
+        for _ in range(100):
+            obs, r, t, tr, info = env.step([0, 1, 0, 1])
+            if t or tr:
+                obs, _ = env.reset()
+        env.close()
+
+    def test_enhanced_reward_more_nonzero(self):
+        """Enhanced reward should produce more non-zero rewards than standard."""
+        standard_cfg = RewardConfig(damage_dealt_scale=0.1, damage_received_scale=-0.05)
+        enhanced_cfg = RewardConfig(
+            damage_dealt_scale=0.1, damage_received_scale=-0.05,
+            approach_reward=True, approach_scale=0.002,
+            center_stage_scale=0.001, edge_pressure_scale=0.001,
+            combo_scale=0.05, hitstun_pressure_scale=0.001,
+        )
+        # Standard
+        env_s = DenseReward(
+            SmeshLiteEnv(obs_mode="full", action_mode="single", opponent_brain="Smesh Bot"),
+            cfg=standard_cfg,
+        )
+        obs, _ = env_s.reset()
+        for _ in range(30): env_s.step([0, 0, 0, 0])
+        nonzero_s = 0
+        for _ in range(500):
+            obs, r, t, tr, info = env_s.step([0, 1, 0, 1])
+            if r != 0: nonzero_s += 1
+            if t or tr: obs, _ = env_s.reset()
+
+        # Enhanced
+        env_e = DenseReward(
+            SmeshLiteEnv(obs_mode="full", action_mode="single", opponent_brain="Smesh Bot"),
+            cfg=enhanced_cfg,
+        )
+        obs, _ = env_e.reset()
+        for _ in range(30): env_e.step([0, 0, 0, 0])
+        nonzero_e = 0
+        for _ in range(500):
+            obs, r, t, tr, info = env_e.step([0, 1, 0, 1])
+            if r != 0: nonzero_e += 1
+            if t or tr: obs, _ = env_e.reset()
+
+        assert nonzero_e >= nonzero_s, \
+            f"Enhanced ({nonzero_e}) should have >= non-zero steps than standard ({nonzero_s})"
+        env_s.close()
+        env_e.close()

@@ -236,6 +236,33 @@ class AuxiliaryHead(nn.Module):
         return self.net(z)
 
 
+# ctx:annotate OpponentHead
+class OpponentHead(nn.Module):
+    """Predict opponent (P1) actions from latent state z.
+
+    Enables opponent modeling for MPC planning: instead of assuming
+    P1 does nothing (zeros), the planner can predict and condition on
+    likely P1 responses. Inspired by COMBAT (Agarwal 2026) which shows
+    opponent behavior emerges implicitly in world models conditioned
+    on player actions only.
+
+    For SmeshLite: predicts P1's 4 binary action buttons from z_t.
+    BCE loss, trained jointly with the JEPA objective.
+    """
+
+    def __init__(self, latent_dim: int = 64, hidden_dim: int = 64) -> None:
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(latent_dim, hidden_dim),
+            nn.GELU(),
+            nn.Linear(hidden_dim, 4),  # P1 has 4 binary buttons
+        )
+
+    def forward(self, z: torch.Tensor) -> torch.Tensor:
+        """Returns (B, 4) or (B, T, 4) raw logits for P1 actions."""
+        return self.net(z)
+
+
 # ctx:annotate SmeshJEPA
 class SmeshJEPA(nn.Module):
     """Full JEPA training model for SmeshLite.
@@ -263,6 +290,7 @@ class SmeshJEPA(nn.Module):
         multi_step_weights: dict | None = None,
         aux_weight: float = 0.0,      # weight for auxiliary loss (0 = disabled)
         aux_dim: int = 4,             # output dim of auxiliary head (P0 action buttons)
+        opponent_weight: float = 0.0,  # weight for opponent prediction loss (0 = disabled)
     ) -> None:
         super().__init__()
         self.encoder = SmeshEncoder(obs_dim, latent_dim, hidden_dim, encoder_mode, history_len)
@@ -279,6 +307,10 @@ class SmeshJEPA(nn.Module):
 
         # Auxiliary head (only active when aux_weight > 0)
         self.aux_head = AuxiliaryHead(latent_dim, aux_dim, hidden_dim // 2) if aux_weight > 0 else None
+
+        # Opponent head (predicts P1 actions from z, for opponent modeling in MPC)
+        self.opponent_weight = opponent_weight
+        self.opponent_head = OpponentHead(latent_dim, hidden_dim // 2) if opponent_weight > 0 else None
 
     def forward(
         self,
@@ -346,8 +378,13 @@ class SmeshJEPA(nn.Module):
 
         # Auxiliary loss (optional): predict task-relevant signal from latent
         aux_loss = torch.tensor(0.0, device=obs_seq.device)
-        if self.aux_head is not None and self.aux_weight > 0:
-            # Encode all timesteps with online encoder for aux prediction
+        opponent_loss = torch.tensor(0.0, device=obs_seq.device)
+        need_online_encode = (self.aux_head is not None and self.aux_weight > 0) or \
+                             (self.opponent_head is not None and self.opponent_weight > 0)
+        online_z_all = None
+
+        if need_online_encode:
+            # Encode all timesteps with online encoder for aux/opponent prediction
             online_z_list = []
             online_hidden = None
             for t in range(T):
@@ -358,15 +395,24 @@ class SmeshJEPA(nn.Module):
                     z_t = z_t.squeeze(1)
                 online_z_list.append(z_t)
             online_z_all = torch.stack(online_z_list, dim=1)  # (B, T, latent_dim)
+
+        if self.aux_head is not None and self.aux_weight > 0:
             aux_logits = self.aux_head(online_z_all)  # (B, T, aux_dim)
             # Target: player 0's 4 buttons from the action sequence
             aux_target = actions[:, :, :4]  # first 4 dims = P0 actions
             aux_loss = F.binary_cross_entropy_with_logits(aux_logits, aux_target)
 
+        if self.opponent_head is not None and self.opponent_weight > 0:
+            # Predict P1's 4 buttons from latent
+            opp_logits = self.opponent_head(online_z_all)  # (B, T, 4)
+            opp_target = actions[:, :, 4:8]  # last 4 dims = P1 actions
+            opponent_loss = F.binary_cross_entropy_with_logits(opp_logits, opp_target)
+
         total_loss = (
             self.pred_weight * weighted_pred_loss
             + self.vicreg_weight * vicreg_loss
             + self.aux_weight * aux_loss
+            + self.opponent_weight * opponent_loss
         )
 
         return {
@@ -374,6 +420,7 @@ class SmeshJEPA(nn.Module):
             "pred_loss": weighted_pred_loss,
             "vicreg_loss": vicreg_loss,
             "aux_loss": aux_loss.item() if isinstance(aux_loss, torch.Tensor) and aux_loss.requires_grad else aux_loss,
+            "opponent_loss": opponent_loss.item() if isinstance(opponent_loss, torch.Tensor) and opponent_loss.requires_grad else opponent_loss,
             "pred_losses": {k: v.item() for k, v in pred_losses.items()},
         }
 
@@ -399,6 +446,8 @@ class SmeshJEPA(nn.Module):
         }
         if self.aux_head is not None:
             counts["aux_head"] = sum(p.numel() for p in self.aux_head.parameters())
+        if self.opponent_head is not None:
+            counts["opponent_head"] = sum(p.numel() for p in self.opponent_head.parameters())
         counts["total_trainable"] = sum(
             p.numel() for p in self.parameters() if p.requires_grad
         )
