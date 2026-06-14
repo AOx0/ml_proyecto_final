@@ -139,7 +139,7 @@ def make_smesh_bot():
 def main():
     parser = argparse.ArgumentParser(description="Play against trained agents in SmeshLite")
     parser.add_argument(
-        "--checkpoint", type=str, default="checkpoints/online_a2c_all3_sp/best.pt",
+        "--checkpoint", type=str, default="checkpoints/online_a2c_aerial/best.pt",
         help="Checkpoint path for the agent (A2C or BC format)",
     )
     parser.add_argument(
