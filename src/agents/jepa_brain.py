@@ -79,40 +79,53 @@ class JEPABrain(CharacterBrain):
 
         # Build encoder
         from src.models.jepa import SmeshEncoder
+        from src.models.attention_encoder import SmeshAttentionEncoder
         from src.training.train_policy import PolicyHead, JEPABCPolicy
 
         cfg = ckpt["encoder_config"]
         enc_state = ckpt.get("encoder_state_dict", {})
-        hidden_dim = self._infer_hidden_dim_from_state(cfg["mode"], enc_state)
+        use_attention = cfg.get("attention", False)
 
-        # When frame stacking, the effective obs_dim increases
-        effective_obs_dim = cfg["obs_dim"] * frame_stack
+        if use_attention:
+            d_model = cfg.get("d_model", 64)
+            n_heads = cfg.get("n_heads", 4)
+            n_layers = cfg.get("n_attn_layers", 1)
+            mlp_hidden = self._infer_attn_mlp_hidden(enc_state)
 
-        self._encoder = SmeshEncoder(
-            obs_dim=effective_obs_dim,
-            latent_dim=cfg["latent_dim"],
-            hidden_dim=hidden_dim,
-            mode=cfg["mode"],
-            history_len=cfg["history_len"],
-        ).to(device)
-        if enc_state:
-            # If frame stacking changed the obs_dim, we need to handle
-            # the input layer weight shape mismatch
-            if frame_stack > 1 and cfg["mode"] == "mlp":
-                # Expand input layer weights: repeat along obs dim
-                old_w = enc_state.get("net.0.weight")  # (h, obs_dim)
-                old_b = enc_state.get("net.0.bias")    # (h,)
-                if old_w is not None:
-                    # Stack K copies of the input weights, scaled
-                    new_w = torch.cat([old_w] * frame_stack, dim=1) / frame_stack
-                    enc_state["net.0.weight"] = new_w
-                    # Bias stays the same
-            elif frame_stack > 1 and cfg["mode"] == "gru":
-                old_w = enc_state.get("gru.weight_ih_l0")  # (3h, obs_dim)
-                if old_w is not None:
-                    new_w = torch.cat([old_w] * frame_stack, dim=1) / frame_stack
-                    enc_state["gru.weight_ih_l0"] = new_w
-            self._encoder.load_state_dict(enc_state)
+            self._encoder = SmeshAttentionEncoder(
+                obs_dim=cfg["obs_dim"],
+                latent_dim=cfg["latent_dim"],
+                d_model=d_model,
+                n_heads=n_heads,
+                n_layers=n_layers,
+                mlp_hidden=mlp_hidden,
+            ).to(device)
+            if enc_state:
+                self._encoder.load_state_dict(enc_state)
+        else:
+            hidden_dim = self._infer_hidden_dim_from_state(cfg["mode"], enc_state)
+            effective_obs_dim = cfg["obs_dim"] * frame_stack
+
+            self._encoder = SmeshEncoder(
+                obs_dim=effective_obs_dim,
+                latent_dim=cfg["latent_dim"],
+                hidden_dim=hidden_dim,
+                mode=cfg["mode"],
+                history_len=cfg["history_len"],
+            ).to(device)
+            if enc_state:
+                if frame_stack > 1 and cfg["mode"] == "mlp":
+                    old_w = enc_state.get("net.0.weight")
+                    old_b = enc_state.get("net.0.bias")
+                    if old_w is not None:
+                        new_w = torch.cat([old_w] * frame_stack, dim=1) / frame_stack
+                        enc_state["net.0.weight"] = new_w
+                elif frame_stack > 1 and cfg["mode"] == "gru":
+                    old_w = enc_state.get("gru.weight_ih_l0")
+                    if old_w is not None:
+                        new_w = torch.cat([old_w] * frame_stack, dim=1) / frame_stack
+                        enc_state["gru.weight_ih_l0"] = new_w
+                self._encoder.load_state_dict(enc_state)
         self._encoder.eval()
 
         # Build policy head
@@ -144,16 +157,24 @@ class JEPABrain(CharacterBrain):
         if not state_dict:
             return 128  # fallback default
         if mode == "mlp":
-            # net.0.weight shape: (hidden_dim, obs_dim)
             w = state_dict.get("net.0.weight")
             if w is not None:
                 return w.shape[0]
         else:
-            # gru.weight_ih_l0 shape: (3*hidden_dim, obs_dim)
             w = state_dict.get("gru.weight_ih_l0")
             if w is not None:
                 return w.shape[0] // 3
-        return 128  # fallback
+        return 128
+
+    @staticmethod
+    def _infer_attn_mlp_hidden(state_dict: dict) -> int:
+        """Derive mlp_hidden from attention encoder state dict."""
+        if not state_dict:
+            return 128
+        w = state_dict.get("to_latent.0.weight")
+        if w is not None:
+            return w.shape[0]
+        return 128
 
     def think(self, context: BrainContext, out: InputState) -> None:
         """Encode obs, run policy head, write actions to out."""

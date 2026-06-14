@@ -43,6 +43,10 @@ def train_jepa(
     multi_step_weights: dict | None = None,
     aux_weight: float = 0.0,
     opponent_weight: float = 0.0,
+    attention: bool = False,
+    d_model: int = 64,
+    n_heads: int = 4,
+    n_attn_layers: int = 1,
     log_interval: int = 100,
     save_interval: int = 10,
     device: str = "cpu",
@@ -70,20 +74,44 @@ def train_jepa(
     print(f"Obs normalization: mean shape={obs_mean.shape if obs_mean is not None else None}")
 
     # Build model
-    model = SmeshJEPA(
-        obs_dim=obs_dim,
-        action_dim=8,
-        latent_dim=latent_dim,
-        hidden_dim=hidden_dim,
-        encoder_mode=encoder_mode,
-        history_len=history_len,
-        ema_momentum=ema_momentum,
-        pred_weight=pred_weight,
-        vicreg_weight=vicreg_weight,
-        multi_step_weights=multi_step_weights,
-        aux_weight=aux_weight,
-        opponent_weight=opponent_weight,
-    ).to(device)
+    if attention:
+        from src.models.attention_encoder import SmeshAttentionEncoder
+        enc = SmeshAttentionEncoder(
+            obs_dim=obs_dim,
+            latent_dim=latent_dim,
+            d_model=d_model,
+            n_heads=n_heads,
+            n_layers=n_attn_layers,
+            mlp_hidden=hidden_dim,
+        )
+        model = SmeshJEPA(
+            obs_dim=obs_dim,
+            action_dim=8,
+            latent_dim=latent_dim,
+            hidden_dim=hidden_dim,
+            encoder=enc,
+            ema_momentum=ema_momentum,
+            pred_weight=pred_weight,
+            vicreg_weight=vicreg_weight,
+            multi_step_weights=multi_step_weights,
+            aux_weight=aux_weight,
+            opponent_weight=opponent_weight,
+        ).to(device)
+    else:
+        model = SmeshJEPA(
+            obs_dim=obs_dim,
+            action_dim=8,
+            latent_dim=latent_dim,
+            hidden_dim=hidden_dim,
+            encoder_mode=encoder_mode,
+            history_len=history_len,
+            ema_momentum=ema_momentum,
+            pred_weight=pred_weight,
+            vicreg_weight=vicreg_weight,
+            multi_step_weights=multi_step_weights,
+            aux_weight=aux_weight,
+            opponent_weight=opponent_weight,
+        ).to(device)
 
     params = model.count_parameters()
     print(f"Model parameters: {params}")
@@ -190,7 +218,11 @@ def _save_checkpoint(
             "obs_dim": model.encoder.obs_dim,
             "latent_dim": model.encoder.latent_dim,
             "mode": model.encoder.mode,
-            "history_len": model.encoder.history_len,
+            "history_len": getattr(model.encoder, 'history_len', 1),
+            "attention": model.encoder.mode == "attention",
+            "d_model": getattr(model.encoder, 'd_model', None),
+            "n_heads": getattr(model.encoder, 'n_heads', None),
+            "n_attn_layers": getattr(model.encoder, 'n_attn_layers', None),
         },
         "action_dim": model.action_dim,
         "aux_weight": model.aux_weight,
@@ -219,6 +251,14 @@ def main():
     parser.add_argument("--latent-dim", type=int, default=64)
     parser.add_argument("--hidden-dim", type=int, default=128)
     parser.add_argument("--encoder-mode", choices=["mlp", "gru"], default="gru")
+    parser.add_argument("--attention", action="store_true",
+                        help="Use attention-augmented encoder (cross-attention: self attends to opponent)")
+    parser.add_argument("--d-model", type=int, default=64,
+                        help="d_model for attention encoder (default: 64)")
+    parser.add_argument("--n-heads", type=int, default=4,
+                        help="Number of attention heads (default: 4)")
+    parser.add_argument("--n-attn-layers", type=int, default=1,
+                        help="Number of cross-attention layers (default: 1)")
     parser.add_argument("--history-len", type=int, default=8)
     parser.add_argument("--ema-momentum", type=float, default=0.996)
     parser.add_argument("--pred-weight", type=float, default=1.0)
@@ -259,6 +299,10 @@ def main():
         multi_step_weights=msw,
         aux_weight=args.aux_weight,
         opponent_weight=args.opponent_weight,
+        attention=args.attention,
+        d_model=args.d_model,
+        n_heads=args.n_heads,
+        n_attn_layers=args.n_attn_layers,
         log_interval=args.log_interval,
         save_interval=args.save_interval,
         device=args.device,

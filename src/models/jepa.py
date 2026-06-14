@@ -100,20 +100,39 @@ class SmeshEncoder(nn.Module):
 
 # ctx:annotate SmeshTargetEncoder
 class SmeshTargetEncoder(nn.Module):
-    """Target encoder with EMA updates. Same architecture as the online encoder."""
+    """Target encoder with EMA updates. Same architecture as the online encoder.
 
-    def __init__(self, encoder: SmeshEncoder) -> None:
+    Supports both SmeshEncoder (MLP/GRU) and SmeshAttentionEncoder.
+    """
+
+    def __init__(self, encoder: nn.Module) -> None:
         super().__init__()
-        # Build a fresh encoder with same architecture
-        # Derive hidden_dim from the encoder's actual architecture
-        hidden_dim = self._infer_hidden_dim(encoder)
-        self.net = SmeshEncoder(
-            obs_dim=encoder.obs_dim,
-            latent_dim=encoder.latent_dim,
-            hidden_dim=hidden_dim,
-            mode=encoder.mode,
-            history_len=encoder.history_len,
-        )
+        # Check encoder type
+        from src.models.attention_encoder import SmeshAttentionEncoder
+        if isinstance(encoder, SmeshAttentionEncoder):
+            # Build fresh attention encoder with same architecture
+            self.net = SmeshAttentionEncoder(
+                obs_dim=encoder.obs_dim,
+                latent_dim=encoder.latent_dim,
+                d_model=encoder.d_model,
+                n_heads=encoder.n_heads,
+                n_layers=encoder.n_attn_layers,
+                mlp_hidden=encoder.to_latent[0].out_features,
+            )
+            self._is_attention = True
+        elif isinstance(encoder, SmeshEncoder):
+            # Build a fresh encoder with same architecture
+            hidden_dim = self._infer_hidden_dim(encoder)
+            self.net = SmeshEncoder(
+                obs_dim=encoder.obs_dim,
+                latent_dim=encoder.latent_dim,
+                hidden_dim=hidden_dim,
+                mode=encoder.mode,
+                history_len=encoder.history_len,
+            )
+            self._is_attention = False
+        else:
+            raise ValueError(f"Unsupported encoder type: {type(encoder)}")
         # Copy weights from online encoder
         self.net.load_state_dict(encoder.state_dict())
         # Freeze all parameters
@@ -124,17 +143,15 @@ class SmeshTargetEncoder(nn.Module):
     def _infer_hidden_dim(encoder: SmeshEncoder) -> int:
         """Derive hidden_dim from the encoder's actual parameters."""
         if encoder.mode == "mlp":
-            # net.0 is the first Linear layer
             return encoder.net[0].out_features
         else:
-            # GRU hidden_size
             return encoder.gru.hidden_size
 
     def forward(self, obs: torch.Tensor, hidden: torch.Tensor | None = None):
         return self.net(obs, hidden)
 
     @torch.no_grad()
-    def update_ema(self, encoder: SmeshEncoder, momentum: float = 0.996):
+    def update_ema(self, encoder: nn.Module, momentum: float = 0.996):
         """EMA update: target = momentum * target + (1 - momentum) * online."""
         for p_t, p_o in zip(self.net.parameters(), encoder.parameters()):
             p_t.data.mul_(momentum).add_(p_o.data, alpha=1.0 - momentum)
@@ -291,9 +308,13 @@ class SmeshJEPA(nn.Module):
         aux_weight: float = 0.0,      # weight for auxiliary loss (0 = disabled)
         aux_dim: int = 4,             # output dim of auxiliary head (P0 action buttons)
         opponent_weight: float = 0.0,  # weight for opponent prediction loss (0 = disabled)
+        encoder: nn.Module | None = None,  # custom encoder (e.g. SmeshAttentionEncoder)
     ) -> None:
         super().__init__()
-        self.encoder = SmeshEncoder(obs_dim, latent_dim, hidden_dim, encoder_mode, history_len)
+        if encoder is not None:
+            self.encoder = encoder
+        else:
+            self.encoder = SmeshEncoder(obs_dim, latent_dim, hidden_dim, encoder_mode, history_len)
         self.target_encoder = SmeshTargetEncoder(self.encoder)
         self.predictor = SmeshPredictor(latent_dim, action_dim, hidden_dim)
         self.vicreg = VICRegLoss()

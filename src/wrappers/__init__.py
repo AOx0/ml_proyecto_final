@@ -116,6 +116,8 @@ class RewardConfig:
     urgency_scale: float = 0.0        # growing time penalty: urgency_scale * (frame / time_limit)
     proximity_scale: float = 0.0      # reward for being close to opponent (inversely proportional to distance)
     attack_scale: float = 0.0         # reward for pressing the attack button (encourages aggression)
+    offstage_penalty: float = 0.0     # penalty per frame when agent is off-stage (|x|>340 or y>200)
+    aerial_attack_scale: float = 0.0   # reward for attacking while in air (aerial pressure)
 
 
 # ctx:annotate DenseReward
@@ -256,6 +258,26 @@ class DenseReward(gym.Wrapper):
                 p0_action = applied[0]
                 if len(p0_action) >= 4 and p0_action[3]:  # attack button
                     dense_r += self.cfg.attack_scale
+
+        # Offstage penalty: penalize agent for being off-stage
+        # Stage: main platform x=[-320, 320], y=0. Off-stage = |x| > 320 or y > 100
+        if self.cfg.offstage_penalty != 0.0 and obs.shape[0] >= 13:
+            self_x = obs[0]
+            self_y = obs[1]
+            is_offstage = abs(self_x) > 340 or self_y > 200
+            if is_offstage:
+                dense_r -= self.cfg.offstage_penalty
+
+        # Aerial attack reward: attacking while in the air is a strong
+        # fighting game technique (aerial pressure, edge-guarding from air)
+        if self.cfg.aerial_attack_scale != 0.0 and obs.shape[0] >= 13:
+            applied = info.get("applied_actions", None)
+            if applied is not None and len(applied) > 0:
+                p0_action = applied[0]
+                is_airborne = obs[1] > 5.0  # y > 5 means above main platform
+                is_attacking = len(p0_action) >= 4 and p0_action[3]
+                if is_airborne and is_attacking:
+                    dense_r += self.cfg.aerial_attack_scale
 
         # Track cumulative damage dealt for no_damage_penalty
         if self._prev_damage is not None and cur_damage is not None:

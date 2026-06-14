@@ -670,6 +670,7 @@ def train_online(
         # Load JEPA+BC policy (encoder + policy head)
         from src.training.train_policy import load_jepa_encoder, PolicyHead, JEPABCPolicy
         from src.models.jepa import SmeshEncoder
+        from src.models.attention_encoder import SmeshAttentionEncoder
 
         jckpt = torch.load(jepa_checkpoint, map_location=device, weights_only=False)
         obs_mean = jckpt.get("obs_mean")
@@ -678,24 +679,45 @@ def train_online(
 
         # Build encoder
         enc_state = jckpt.get("encoder_state_dict", {})
-        hidden_dim_enc = 128
-        if enc_state:
-            if cfg["mode"] == "mlp":
-                w = enc_state.get("net.0.weight")
-                if w is not None:
-                    hidden_dim_enc = w.shape[0]
-            else:
-                w = enc_state.get("gru.weight_ih_l0")
-                if w is not None:
-                    hidden_dim_enc = w.shape[0] // 3
+        use_attention = cfg.get("attention", False)
 
-        encoder = SmeshEncoder(
-            obs_dim=cfg["obs_dim"],
-            latent_dim=cfg["latent_dim"],
-            hidden_dim=hidden_dim_enc,
-            mode=cfg["mode"],
-            history_len=cfg["history_len"],
-        ).to(device)
+        if use_attention:
+            d_model = cfg.get("d_model", 64)
+            n_heads = cfg.get("n_heads", 4)
+            n_layers = cfg.get("n_attn_layers", 1)
+            mlp_hidden = 128
+            if enc_state:
+                w = enc_state.get("to_latent.0.weight")
+                if w is not None:
+                    mlp_hidden = w.shape[0]
+            encoder = SmeshAttentionEncoder(
+                obs_dim=cfg["obs_dim"],
+                latent_dim=cfg["latent_dim"],
+                d_model=d_model,
+                n_heads=n_heads,
+                n_layers=n_layers,
+                mlp_hidden=mlp_hidden,
+            ).to(device)
+        else:
+            hidden_dim_enc = 128
+            if enc_state:
+                if cfg["mode"] == "mlp":
+                    w = enc_state.get("net.0.weight")
+                    if w is not None:
+                        hidden_dim_enc = w.shape[0]
+                else:
+                    w = enc_state.get("gru.weight_ih_l0")
+                    if w is not None:
+                        hidden_dim_enc = w.shape[0] // 3
+
+            encoder = SmeshEncoder(
+                obs_dim=cfg["obs_dim"],
+                latent_dim=cfg["latent_dim"],
+                hidden_dim=hidden_dim_enc,
+                mode=cfg["mode"],
+                history_len=cfg["history_len"],
+            ).to(device)
+
         if enc_state:
             encoder.load_state_dict(enc_state)
 
@@ -731,6 +753,7 @@ def train_online(
     elif a2c_checkpoint:
         # Warm-start from a previous A2C run (encoder + policy_head + value_head)
         from src.models.jepa import SmeshEncoder
+        from src.models.attention_encoder import SmeshAttentionEncoder
         from src.training.train_policy import PolicyHead
 
         ackpt = torch.load(a2c_checkpoint, map_location=device, weights_only=False)
@@ -739,15 +762,32 @@ def train_online(
 
         # Rebuild encoder from saved state dict
         enc_state = {k.replace("encoder.", ""): v for k, v in ackpt["model_state_dict"].items() if k.startswith("encoder.")}
-        hidden_dim_enc = 128
-        if enc_state:
-            w = enc_state.get("net.0.weight")
-            if w is not None:
-                hidden_dim_enc = w.shape[0]
 
-        encoder = SmeshEncoder(
-            obs_dim=53, latent_dim=64, hidden_dim=hidden_dim_enc, mode="mlp",
-        ).to(device)
+        # Detect encoder type from state dict keys
+        is_attention = any(k.startswith("self_proj") or k.startswith("opp_proj") or k.startswith("attn_layers") for k in enc_state)
+
+        if is_attention:
+            d_model = enc_state.get("self_proj.weight").shape[0]
+            n_layers = sum(1 for k in enc_state if k.startswith("attn_layers.")) // 6  # rough count
+            mlp_hidden = enc_state.get("to_latent.0.weight").shape[0] if "to_latent.0.weight" in enc_state else 128
+            n_heads = 4  # default
+            if enc_state and any(k.startswith("attn_layers.0.") for k in enc_state):
+                # Try to get nhead from the attention layer
+                n_heads = 4  # TransformerEncoderLayer doesn't expose nhead easily
+            encoder = SmeshAttentionEncoder(
+                obs_dim=53, latent_dim=64, d_model=d_model,
+                n_heads=n_heads, n_layers=max(n_layers, 1), mlp_hidden=mlp_hidden,
+            ).to(device)
+        else:
+            hidden_dim_enc = 128
+            if enc_state:
+                w = enc_state.get("net.0.weight")
+                if w is not None:
+                    hidden_dim_enc = w.shape[0]
+            encoder = SmeshEncoder(
+                obs_dim=53, latent_dim=64, hidden_dim=hidden_dim_enc, mode="mlp",
+            ).to(device)
+
         if enc_state:
             encoder.load_state_dict(enc_state)
 
@@ -1174,6 +1214,10 @@ def main():
                         help="Proximity reward: being close to opponent (default 0.0)")
     parser.add_argument("--attack-reward", type=float, default=0.0,
                         help="Reward for pressing the attack button (default 0.0)")
+    parser.add_argument("--offstage-penalty", type=float, default=0.0,
+                        help="Per-frame penalty when agent is off-stage (|x|>340 or y>200, default 0.0)")
+    parser.add_argument("--aerial-attack", type=float, default=0.0,
+                        help="Reward for attacking while airborne (aerial pressure, default 0.0)")
     args = parser.parse_args()
 
     train_online(
@@ -1220,7 +1264,9 @@ def main():
             no_damage_penalty=args.no_damage_penalty,
             proximity_scale=args.proximity,
             attack_scale=args.attack_reward,
-        ) if any([args.time_penalty, args.urgency, args.no_damage_penalty, args.proximity, args.attack_reward]) else None,
+            offstage_penalty=args.offstage_penalty,
+            aerial_attack_scale=args.aerial_attack,
+        ) if any([args.time_penalty, args.urgency, args.no_damage_penalty, args.proximity, args.attack_reward, args.offstage_penalty, args.aerial_attack]) else None,
     )
 
 
