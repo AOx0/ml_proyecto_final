@@ -23,3 +23,6 @@ replays/
 
 # Project files
 "Aprendizaje Máquina II - Proyecto Final.md"
+
+# ctx knowledge graph (sensitive data)
+.ctx/
