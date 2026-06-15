@@ -284,7 +284,7 @@ La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado 
       edge((5.5,2), (5.5,1), "--"),
     )
   ],
-  caption: [Arquitectura completa del modelo. Fase 1 (naranja): preentrenamiento JEPA autosupervisado con encoder online MLP 53>128>128>64 (3,312 params), target encoder EMA (tau=0.996), predictor (z,a)>z_pred multi-step k in {1,4,16}, heads auxiliares (Aux+Opp) con BCE, y VICReg anti-colapso. Fase 2 (azul): fine-tuning A2C con encoder congelado, policy head 64>64>4 (4,420 params), cabeza de valor 53>64>1 (3,521 params), BC regularización (lam=0.5), dense reward (15+ señales), y curriculum secuencial (5 oponentes).],
+  caption: [Arquitectura completa del modelo. Fase 1 (naranja): preentrenamiento JEPA autosupervisado con encoder online MLP 53>128>128>64 (3,312 params), target encoder EMA (tau=0.996), predictor (z,a)>z_pred multi-step k in {1,4,16}, heads auxiliares (Aux+Opp) con BCE, y VICReg anti-colapso. Fase 2 (azul): fine-tuning A2C con encoder congelado, policy head 64>64>4 (4,420 params), cabeza de valor 53>64>1 (3,521 params), BC regularización (lam=0.5), dense reward (15+ señales), y currículum secuencial (5 oponentes).],
 )
 
 == JEPA: Joint-Embedding Predictive Architecture
@@ -402,8 +402,8 @@ La evolución del agente A2C sigue una cadena de warm-starts donde cada hito abo
     table.header(hc[Hito], hc[Descripción], hc[Checkpoint]),
     [1. BC base], [Clonación de comportamiento sobre codificador JEPA congelado], [`jepa_aux_bc_frozen.pt`],
     [2. A2C Smesh-only], [A2C contra Smesh Bot. Win rate 93% en 3-stock], [`online_a2c_aerial/best.pt`],
-    [3. A2C curriculum (GRU)], [Codificador GRU + curriculum vs Smesh y Q-Table. 100% dominancia vs QT-RR, pero 20% vs Smesh], [`v2_a2c_gru_currículum/best.pt`],
-    [4. Currículum+BC_reg (MLP)], [Currículum secuencial (5 oponentes) + BC reg. 100% vs todos en 3-stock], [`best_all_opp.pt`],
+    [3. A2C currículum (GRU)], [Codificador GRU + currículum vs Smesh y Q-Table. 100% dominancia vs QT-RR, pero 20% vs Smesh], [`v2_a2c_gru_curriculum/best.pt`],
+    [4. Curriculum+BC_reg (MLP)], [Currículum secuencial (5 oponentes) + BC reg. 100% vs todos en 3-stock], [`best_all_opp.pt`],
   )
 )
 
@@ -421,7 +421,7 @@ La evolución del agente A2C sigue una cadena de warm-starts donde cada hito abo
     table.header(hc[Agente], hc[Random], hc[Chaser], hc[Smesh], hc[QT-RR], hc[QT-Smesh]),
     [JEPA+Aux+BC (hito 1)], [--], [--], [6%], [0%], [0%],
     [A2C Smesh-only (hito 2)], [100%], [100%], [93%], [100%], [0%],
-    [A2C curriculum (GRU, hito 3)], [90%], [100%], [20%], [100%], [0%],
+    [A2C currículum (GRU, hito 3)], [90%], [100%], [20%], [100%], [0%],
     [*Curriculum+BC_reg (hito 4)*], [*100%*], [*100%*], [*96%*], [*100%*], [*100%*],
   )
 )
@@ -430,14 +430,14 @@ _Análisis de la progresión_:
 
 - *Hito 1 $->$ 2*. El BC solo logra 6% vs Smesh Bot. A2C contra Smesh Bot eleva a 93%. El salto de offline a online es la mejora más grande. Sin embargo, el agente solo vence a un oponente a la vez (0% vs QTable-Smesh).
 - *Hito 2 $->$ 3*: El codificador GRU captura dependencias temporales y logra 100% dominancia vs QTable-RR (todas las victorias con 3 stocks intactos), pero es débil vs Smesh Bot (20%). El MLP es mejor vs Smesh (93% vs 20%). El GRU es mejor vs QT-RR (100% dominancia vs 0%). Son perfiles complementarios.
-- *Hito 3 $->$ 4*. La combinación de BC regularización + curriculum secuencial sobre el MLP completa la conquista. QTable-Smesh sube de 0% a 100%. Cada oponente se domina _completamente_ antes de avanzar al siguiente.
+- *Hito 3 $->$ 4*. La combinación de BC regularización + currículum secuencial sobre el MLP completa la conquista. QTable-Smesh sube de 0% a 100%. Cada oponente se domina _completamente_ antes de avanzar al siguiente.
 
 === Configuración Final
 
 La configuración del agente campeón combina:
 
 - *Codificador congelado* (paradigma V-JEPA 2-AC)
-- *Curriculum de oponentes*: Random $->$ Chaser $->$ Smesh $->$ QTable-RR $->$ QTable-Smesh
+- *Currículum de oponentes*. Random $->$ Chaser $->$ Smesh $->$ QTable-RR $->$ QTable-Smesh
 - *BC regularización selectiva* ($lambda = 0.5$) con _down-weight_ de frames de _edge-guard_
 - *Datos mirror-augmented* de SmeshBot
 - _Recompensas anti-stall_. Urgencia, penalización por no daño, ataque aéreo
@@ -542,7 +542,7 @@ El `QTableBot` entrenado supera consistentemente al `SmeshBot` algorítmico (100
 - *QTable-RR*. Entrenado contra Random Bot, con tabla Q explotable.
 - *QTable-Smesh*. Entrenado contra Smesh Bot, con tabla Q más robusta.
 
-Resultados de A2C vs QTableBot antes y después de curriculum:
+Resultados de A2C vs QTableBot antes y después de currículum:
 
 #block(
   radius: 5pt,
@@ -553,7 +553,7 @@ Resultados de A2C vs QTableBot antes y después de curriculum:
     stroke: white,
     fill: grayc.lighten(50%),
     columns: (2fr, 1fr, 1fr),
-    table.header(hc[Oponente], hc[A2C (sin curriculum)], hc[A2C (con curriculum)]),
+    table.header(hc[Oponente], hc[A2C (sin currículum)], hc[A2C (con currículum)]),
     [Smesh Bot], [74%], [88%],
     [QTable-RR], [0%], [100%],
     [QTable-Smesh], [0%], [100%],
@@ -685,7 +685,7 @@ Cada _hito_ representa el mejor resultado alcanzado por cada familia de modelos 
     [QTable-RR], [100%], [100%], [100%], [--], [100%],
     [JEPA+Aux+BC], [--], [--], [6%], [0%], [0%],
     [A2C Smesh-only (MLP)], [100%], [100%], [93%], [100%], [0%],
-    [A2C curriculum (GRU)], [90%], [100%], [20%], [100%], [0%],
+    [A2C currículum (GRU)], [90%], [100%], [20%], [100%], [0%],
     [*Curriculum+BC_reg (MLP)*], [*100%*], [*100%*], [*96%*], [*100%*], [*100%*],
   )
 )
@@ -697,8 +697,8 @@ _Leyenda_. `--` indica combate espejo. 50 partidas por celda.
 - *Smesh Bot $->$ QTable-RR*: Incluso el Q-learning tabular más simple supera las reglas _hardcodeadas_. El Q-Table domina a Smesh Bot (100%), confirmando que el aprendizaje online desde experiencia supera la programación explícita.
 - *QTable-RR $->$ JEPA+Aux+BC*: La clonación de comportamiento sin entrenamiento online es incapaz de replicar el desempeño del Q-Table. El BC solo logra 6% vs Smesh Bot (vs 100% del Q-Table). La ventaja del Q-Table es que aprende _durante_ el juego. El BC solo imita pero no adapta.
 - *JEPA+BC $->$ A2C Smesh-only*: El paso de offline a online es el salto más grande: 6% $->$ 93% vs Smesh Bot. El fine-tuning A2C sobre el codificador JEPA congelado añade adaptabilidad que el BC solo no tiene. Sin embargo, el agente solo vence a un oponente a la vez (0% vs Q-Table bots).
-- *A2C Smesh-only $->$ A2C curriculum (GRU)*: El codificador GRU captura dependencias temporales y logra 100% vs QTable-RR con dominancia total (3 stocks restantes), pero es débil vs Smesh Bot (20%). El MLP es mejor vs Smesh (93% vs 20%). El GRU es mejor vs QTable-RR (100% dominancia vs 0%). Son perfiles complementarios.
-- *A2C $->$ Curriculum+BC_reg (MLP)*. La combinación de BC regularización + curriculum secuencial sobre el MLP completa la conquista. El agente vence a los 5 oponentes, incluyendo QTable-Smesh (0% $->$ 100%). Cada oponente se domina _completamente_ antes de avanzar al siguiente.
+- *A2C Smesh-only $->$ A2C currículum (GRU)*: El codificador GRU captura dependencias temporales y logra 100% vs QTable-RR con dominancia total (3 stocks restantes), pero es débil vs Smesh Bot (20%). El MLP es mejor vs Smesh (93% vs 20%). El GRU es mejor vs QTable-RR (100% dominancia vs 0%). Son perfiles complementarios.
+- *A2C $->$ Curriculum+BC_reg (MLP)*. La combinación de BC regularización + currículum secuencial sobre el MLP completa la conquista. El agente vence a los 5 oponentes, incluyendo QTable-Smesh (0% $->$ 100%). Cada oponente se domina _completamente_ antes de avanzar al siguiente.
 
 === Composición de Victorias por Stocks Restantes
 
@@ -755,7 +755,7 @@ Los resultados establecen una jerarquía de fuerza clara:
     table.header(hc[Tier], hc[Agente], hc[Descripción]),
     [S], [QTable-RR], [Domina a todos. 504 estados + Q-learning online son suficientes],
     [A], [Curriculum+BC_reg], [100% vs todos en 3-stock, 0% dominancia vs Q-Table bots],
-    [B], [A2C GRU curriculum], [100% dominancia vs QT-RR, pero 20% vs Smesh Bot],
+    [B], [A2C GRU currículum], [100% dominancia vs QT-RR, pero 20% vs Smesh Bot],
     [C], [A2C Smesh-only (MLP)], [93% vs Smesh, 100% vs QT-RR (0% dom), 0% vs QT-Smesh],
     [D], [Smesh Bot], [Supera a bots triviales. 0-2% vs Q-Table bots],
     [E], [JEPA+Aux+BC], [6% vs Smesh Bot. Incapaz contra Q-Table],
@@ -771,7 +771,7 @@ El presente trabajo demuestra que la combinación de preentrenamiento JEPA con f
 
 - *El warm-start progresivo es esencial*. Cada mejora en el agente requiere inicializarse desde el mejor checkpoint anterior. Entrenar desde cero contra 5 oponentes simultáneos solo produce 3-23% contra Q-Table bots. El warm-start progresivo (7 fases) alcanza 100%.
 
-- *El curriculum de oponentes es determinante*. El paso de 50% a 100% contra QTable-Smesh se logra exclusivamente reemplazando entrenamiento simultáneo por curriculum secuencial. No es un cambio de hiperparámetros sino de estrategia de entrenamiento.
+- *El currículum de oponentes es determinante*. El paso de 50% a 100% contra QTable-Smesh se logra exclusivamente reemplazando entrenamiento simultáneo por currículum secuencial. No es un cambio de hiperparámetros sino de estrategia de entrenamiento.
 
 - *La BC regularización estabiliza el aprendizaje multi-oponente*. Sin BC reg, el agente olvida comportamientos expertos cuando se expone a oponentes nuevos ($lambda = 0.5$ sobre datos mirror-augmented de SmeshBot previene el olvido catastrófico).
 
@@ -781,4 +781,4 @@ El presente trabajo demuestra que la combinación de preentrenamiento JEPA con f
 
 == Recomendación Final
 
-El modelo elegido es `Currículum+BC_reg A2C` con codificador JEPA congelado, 30 iteraciones, y 5 oponentes en curriculum. Este agente (checkpoint `best_all_opp.pt`, 36,100 parámetros) es el único que derrota a todos los oponentes de evaluación en partidas de 3 stocks, con tasas de victoria de 96-100%.
+El modelo elegido es `Curriculum+BC_reg A2C` con codificador JEPA congelado, 30 iteraciones, y 5 oponentes en currículum. Este agente (checkpoint `best_all_opp.pt`, 36,100 parámetros) es el único que derrota a todos los oponentes de evaluación en partidas de 3 stocks, con tasas de victoria de 96-100%.
