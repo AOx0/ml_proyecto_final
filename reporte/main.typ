@@ -133,6 +133,30 @@ El criterio final de evaluación es el porcentaje de victorias (_win rate_) cont
 
 Este es un problema de _reinforcement learning_ (RL) en un entorno competitivo de dos jugadores. El agente debe aprender una política $pi(a | s)$ que mapee observaciones continuas a acciones discretas, optimizando la recompensa acumulada a lo largo de episodios de combate.
 
+== Análisis Exploratorio de Datos
+
+El análisis se realizó sobre los datos de preentrenamiento (`v2_mixed_mirror.h5`, 1.09M frames, 540 episodios) y los datos de comportamiento experto (`smesh_bot_350k.h5`, 350K frames, 163 episodios). Los hallazgos principales son los siguientes.
+
+=== Dimensionalidad efectiva del espacio de observación
+
+Del vector de 53 dimensiones, 23 features son constantes (geometría del escenario, _blast zones_, y _padding_ de ceros). La normalización por z-score anula 21 de estas 53 dimensiones, reduciendo el espacio efectivo a 32 dimensiones con varianza no nula. El encoder MLP opera nominalmente sobre 53 entradas, pero tras la normalización solo 32 transportan señal. Esto implica que la mitad del ancho de la primera capa (128 neuronas) atiende entradas nulas, lo cual es ineficiente pero no perjudicial dado que los pesos correspondientes convergen a cero durante el preentrenamiento.
+
+=== Esparsidad de la recompensa
+
+La recompensa nativa del motor es extremadamente esparza. En los datos de juego experto, el 99.0% de los frames tienen recompensa cero, y solo el 0.5% son positivos y el 0.4% negativos. La magnitud media de las recompensas no nulas es de $-0.14$ con desviación estándar de $0.36$. Esta esparsidad extrema justifica directamente el diseño de `DenseReward`, que descompone la señal esparza en 15+ componentes densas (daño infligido, aproximación, presión de borde, combos) para proporcionar gradiente en cada paso.
+
+=== Distribución de acciones en datos experto
+
+En juego aleatorio (_random bot_) las 16 combinaciones de acción se distribuyen casi uniformemente (~6.3% cada una), y cada botón se activa el 50% del tiempo. En contraste, el experto (`SmeshBot`) activa ataque solo el 30.9% de los frames y arriba el 39.3%, mientras que izquierda y derecha se mantienen cerca del 50%. El experto es selectivo con el ataque y prioriza el posicionamiento vertical. Esta asimetría entre acción aleatoria y acción experta motiva la `BC regularización` como mecanismo para preservar las estadísticas de acción del experto durante el fine-tuning.
+
+=== Independencia entre posiciones de jugadores
+
+Las correlaciones cruzadas entre posiciones de ambos jugadores son prácticamente nulas ($r("p0_x", "p1_x") = 0.00$, $r("p0_y", "p1_y") = 0.00$, $r("p0"_"damage", "p1"_"damage") = -0.002$). Esta independencia confirma que el espacio latente puede separar la información propia de la del oponente sin colisión, y que la augmentation mirror (intercambiar p0 y p1) produce observaciones plausibles que no violan la estructura del juego.
+
+=== Variabilidad en duración de episodios
+
+Los episodios contra `SmeshBot` tienen longitud media de 2,023 frames ($approx$ 34 segundos a 60 fps) con desviación estándar de 671 y rango de 512 a 5,242 frames. La alta variabilidad implica que el predictor JEPA necesita generalizar sobre horizontes temporales muy distintos, lo cual respalda la elección de multi-step prediction ($k "in" {1, 4, 16}$) sobre predicción de un solo paso.
+
 = Agentes de Referencia
 
 Para validar la capacidad de combate del entorno, se definen dos agentes auxiliares con políticas simples que actúan como puntos de referencia mínimos:

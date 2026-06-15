@@ -35,6 +35,7 @@ words = [
   "contrafactualmente", "descongelamiento",
   "multi-oponente", "virtualizado",
   "sobreajuste", "Interpretabilidad",
+  "esparsidad", "Esparsidad",
   "incrementalmente", "serializan", "subóptimas", "retropropagación",
   "varianza-invarianza-covarianza",
   "preentrenar-then-finetune", "pretrain-then-finetune",
