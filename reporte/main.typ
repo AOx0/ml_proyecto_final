@@ -68,6 +68,17 @@ La ausencia de esta capacidad tiene consecuencias medibles. *Splatoon 3*, que pr
 
 Con el objetivo de facilitar su aplicación en aprendizaje automático, se desarrolló un port en Python que abstrae las físicas y comportamientos centrales del juego web, exponiéndolos a través de una interfaz compatible con Gymnasium. Este entorno permite iterar y entrenar modelos de forma eficiente sin la sobrecarga computacional ni la complejidad de acceso que implicaría trabajar directamente sobre el juego original.
 
+#grid2(
+  figure(
+    image("imgs/juego_original.png", width: 48%),
+    caption: [Juego original (Ultra Mega Smesh, plataforma web)],
+  ),
+  figure(
+    image("imgs/juego_lite.png", width: 48%),
+    caption: [Port en Python (SmeshLite, entorno Gymnasium)],
+  ),
+)
+
 Uno de los desafíos centrales durante el desarrollo del juego fue la creación de un agente capaz de reaccionar y adaptarse al estilo de juego del jugador humano, con el fin de ofrecer una dificultad progresiva y genuinamente desafiante. En este contexto, el presente trabajo propone el entrenamiento de un agente mediante aprendizaje por refuerzo (reinforcement learning) sobre el entorno virtualizado de SmeshLite, con el objetivo de superar el desempeño del agente algorítmico actualmente implementado en el proyecto.
 
 == Descripción de Variables
