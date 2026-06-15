@@ -36,6 +36,11 @@ words = [
   "multi-oponente", "virtualizado",
   "sobreajuste", "Interpretabilidad",
   "esparsidad", "Esparsidad",
+  "autocorrelacion", "Autocorrelacion", "autocorrelación", "Autocorrelación",
+  "multicolinealidad", "bivariadas", "monotonia",
+  "Shapiro-Wilk", "Kolmogorov-Smirnov",
+  "JS", "KL",
+  "desbalance",
   "incrementalmente", "serializan", "subóptimas", "retropropagación",
   "varianza-invarianza-covarianza",
   "preentrenar-then-finetune", "pretrain-then-finetune",
@@ -45,7 +50,7 @@ words = [
   # Typst / code syntax
   "typ", "tablex", "cellx", "grayc", "hc", "nsub", "ntxt",
   "linebreak", "pagebreak", "rgb", "imgs", "png", "svg", "bool",
-  "edu", "mx", "--", "---", "BBDEFB", "eda", "C8E6C9", "FFE0B2", "E1BEE7", "F8BBD0", "78909C",
+  "edu", "mx", "--", "---", "BBDEFB", "eda", "eda-dim", "eda-reward", "eda-action", "eda-corr", "eda-ep", "eda-ac", "eda-kl", "C8E6C9", "FFE0B2", "E1BEE7", "F8BBD0", "78909C",
   "E65100", "1565C0", "37474F", "546E7A",
 
   # Diagram / misc
