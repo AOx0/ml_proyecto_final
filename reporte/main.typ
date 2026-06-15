@@ -141,21 +141,46 @@ El análisis se realizó sobre los datos de preentrenamiento (`v2_mixed_mirror.h
 
 Del vector de 53 dimensiones, 23 features son constantes (geometría del escenario, _blast zones_, y _padding_ de ceros). La normalización por z-score anula 21 de estas 53 dimensiones, reduciendo el espacio efectivo a 32 dimensiones con varianza no nula. El encoder MLP opera nominalmente sobre 53 entradas, pero tras la normalización solo 32 transportan señal. Esto implica que la mitad del ancho de la primera capa (128 neuronas) atiende entradas nulas, lo cual es ineficiente pero no perjudicial dado que los pesos correspondientes convergen a cero durante el preentrenamiento.
 
+#figure(
+  image("imgs/eda_dimensionalidad.svg", width: 75%),
+  caption: [Dimensionalidad efectiva. De 53 features originales, 23 son constantes. La normalización por z-score anula 21 dimensiones, dejando solo 32 efectivas.],
+) <fig:eda-dim>
+
 === Esparsidad de la recompensa
 
 La recompensa nativa del motor es extremadamente esparza. En los datos de juego experto, el 99.0% de los frames tienen recompensa cero, y solo el 0.5% son positivos y el 0.4% negativos. La magnitud media de las recompensas no nulas es de $-0.14$ con desviación estándar de $0.36$. Esta esparsidad extrema justifica directamente el diseño de `DenseReward`, que descompone la señal esparza en 15+ componentes densas (daño infligido, aproximación, presión de borde, combos) para proporcionar gradiente en cada paso.
+
+#figure(
+  image("imgs/eda_recompensa.svg", width: 75%),
+  caption: [Distribución de la recompensa nativa. El 99% de los frames producen recompensa cero, lo que hace inviable el aprendizaje sin descomposición densa.],
+) <fig:eda-reward>
 
 === Distribución de acciones en datos experto
 
 En juego aleatorio (_random bot_) las 16 combinaciones de acción se distribuyen casi uniformemente (~6.3% cada una), y cada botón se activa el 50% del tiempo. En contraste, el experto (`SmeshBot`) activa ataque solo el 30.9% de los frames y arriba el 39.3%, mientras que izquierda y derecha se mantienen cerca del 50%. El experto es selectivo con el ataque y prioriza el posicionamiento vertical. Esta asimetría entre acción aleatoria y acción experta motiva la `BC regularización` como mecanismo para preservar las estadísticas de acción del experto durante el fine-tuning.
 
+#figure(
+  image("imgs/eda_acciones.svg", width: 75%),
+  caption: [Frecuencia de activación por botón. El experto es selectivo con ataque (30.9%) y arriba (39.3%) frente al 50% del azar, lo que justifica BC regularización para preservar estas estadísticas.],
+) <fig:eda-action>
+
 === Independencia entre posiciones de jugadores
 
 Las correlaciones cruzadas entre posiciones de ambos jugadores son prácticamente nulas ($r("p0_x", "p1_x") = 0.00$, $r("p0_y", "p1_y") = 0.00$, $r("p0"_"damage", "p1"_"damage") = -0.002$). Esta independencia confirma que el espacio latente puede separar la información propia de la del oponente sin colisión, y que la augmentation mirror (intercambiar p0 y p1) produce observaciones plausibles que no violan la estructura del juego.
 
+#figure(
+  image("imgs/eda_correlaciones.svg", width: 80%),
+  caption: [Correlaciones cruzadas entre variables simétricas de ambos jugadores. Todos los valores se encuentran en el rango $[-0.01, 0.01]$, confirmando la independencia estadística entre jugadores.],
+) <fig:eda-corr>
+
 === Variabilidad en duración de episodios
 
 Los episodios contra `SmeshBot` tienen longitud media de 2,023 frames ($approx$ 34 segundos a 60 fps) con desviación estándar de 671 y rango de 512 a 5,242 frames. La alta variabilidad implica que el predictor JEPA necesita generalizar sobre horizontes temporales muy distintos, lo cual respalda la elección de multi-step prediction ($k "in" {1, 4, 16}$) sobre predicción de un solo paso.
+
+#figure(
+  image("imgs/eda_episodios.svg", width: 75%),
+  caption: [Distribución de duración de episodios. La alta variabilidad (std/mean = 0.33) respalda la predicción multi-step ($k "in" {1,4,16}$) sobre predicción de paso único.],
+) <fig:eda-ep>
 
 = Agentes de Referencia
 

@@ -45,7 +45,7 @@ words = [
   # Typst / code syntax
   "typ", "tablex", "cellx", "grayc", "hc", "nsub", "ntxt",
   "linebreak", "pagebreak", "rgb", "imgs", "png", "svg", "bool",
-  "edu", "mx", "--", "---", "BBDEFB", "C8E6C9", "FFE0B2", "E1BEE7", "F8BBD0", "78909C",
+  "edu", "mx", "--", "---", "BBDEFB", "eda", "C8E6C9", "FFE0B2", "E1BEE7", "F8BBD0", "78909C",
   "E65100", "1565C0", "37474F", "546E7A",
 
   # Diagram / misc
