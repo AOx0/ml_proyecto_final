@@ -27,15 +27,15 @@ for i in active_idx[:23]:
 
 ac_df = alt.Data(values=ac_values)
 
-chart_ac = alt.Chart(ac_df).mark_bar(cornerRadiusTopLeft=2, cornerRadiusTopRight=2).encode(
-    x=alt.X('Feature:N', axis=alt.Axis(labelAngle=-40, labelFontSize=7, title=None), sort='-y'),
-    y=alt.Y('Autocorrelacion:Q', title='r (lag-1)', scale=alt.Scale(domain=[0.75, 1.0])),
+chart_ac = alt.Chart(ac_df).mark_bar(cornerRadiusTopRight=2, cornerRadiusBottomRight=2).encode(
+    y=alt.Y('Feature:N', axis=alt.Axis(labelFontSize=8, title=None), sort='-x'),
+    x=alt.X('Autocorrelacion:Q', title='r (lag-1)', scale=alt.Scale(domain=[0.75, 1.0])),
     color=alt.Color('Autocorrelacion:Q',
         scale=alt.Scale(domain=[0.80, 0.90, 0.95, 1.0], range=['#66BB6A', '#FF9800', '#E53935', '#B71C1C']),
         legend=None),
 ).properties(
-    width=400, height=180,
-    title=alt.TitleParams('Autocorrelacion temporal (lag-1) por feature',
+    width=260, height=320,
+    title=alt.TitleParams('Autocorrelacion temporal lag-1',
         fontSize=12, anchor='start', dy=-8),
 )
 

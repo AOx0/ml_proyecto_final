@@ -188,25 +188,35 @@ Las pruebas de Shapiro-Wilk sobre las 23 features activas ($n = 5000$) rechazan 
 
 Todas las features presentan autocorrelación temporal lag-1 superior a 0.81, y 15 de 23 features exceden 0.95. Esto significa que observaciones consecutivas son casi duplicados, lo cual tiene consecuencias importantes para el diseño del modelo. El encoder GRU puede capturar dependencias temporales que el MLP ignora, pero su ventaja se reduce si la señal efectiva cambia lentamente. La predicción multi-step ($k "in" {1, 4, 16}$) mitiga este problema al forzar al predictor a anticipar estados futuros donde las observaciones sí difieren significativamente del presente.
 
-#figure(
-  image("imgs/eda_autocorrelacion.svg", width: 85%),
-  caption: [Autocorrelación temporal lag-1 por feature. Las 23 features activas presentan $r > 0.81$, con 15 de 23 por encima de 0.95. Las observaciones consecutivas son cuasi-duplicados, lo que justifica la predicción multi-step.],
-) <fig:eda-ac>
+#grid(columns: (1fr, 1fr), gutter: 1em,
+  [
+    El número de condición de la matriz de features activas es 2,066, muy por encima del umbral de multicolinealidad severa ($kappa > 30$). Solo dos pares de features superan $|r| > 0.5$ (p0_facing con p1_action_state a $r = 0.54$, y p1_hitstun con p1_is_grounded a $r = 0.57$). La multicolinealidad proviene no de correlaciones bivariadas fuertes sino de la extrema autocorrelación temporal que infla la varianza conjunta. Este resultado justifica la compresión a 64 dimensiones del espacio latente JEPA, que opera como un reductor de dimensionalidad que elimina la redundancia temporal sin pérdida de información predictiva.
 
-El número de condición de la matriz de features activas es 2,066, muy por encima del umbral de multicolinealidad severa ($kappa > 30$). Solo dos pares de features superan $|r| > 0.5$ (p0_facing con p1_action_state a $r = 0.54$, y p1_hitstun con p1_is_grounded a $r = 0.57$). La multicolinealidad proviene no de correlaciones bivariadas fuertes sino de la extrema autocorrelación temporal que infla la varianza conjunta. Este resultado justifica la compresión a 64 dimensiones del espacio latente JEPA, que opera como un reductor de dimensionalidad que elimina la redundancia temporal sin pérdida de información predictiva.
-
-La prueba de Kolmogorov-Smirnov entre el primer y segundo tercio de episodios confirma que la mayoría de features son estacionarias ($p > 0.05$ para 9 de 12 features clave). Las excepciones (p0_x, p0_vx, p0_hitstun, p1_y) corresponden a variables de posición y estado transitorio que varían con la dinámica de combate, no con errores de recolección.
+    La prueba de Kolmogorov-Smirnov entre el primer y segundo tercio de episodios confirma que la mayoría de features son estacionarias ($p > 0.05$ para 9 de 12 features clave). Las excepciones (p0_x, p0_vx, p0_hitstun, p1_y) corresponden a variables de posición y estado transitorio que varían con la dinámica de combate, no con errores de recolección.
+  ],
+  [
+    #figure(
+      image("imgs/eda_autocorrelacion.svg", width: 100%),
+      caption: [Autocorrelación temporal lag-1. Las 23 features activas presentan $r > 0.81$, con 15 de 23 por encima de 0.95.],
+    ) <fig:eda-ac>
+  ],
+)
 
 === Divergencia entre distribuciones de acción
 
-La divergencia KL entre la distribución de acción experta y aleatoria es de 1.34 bits, y la divergencia `JS` (simétrica) es de 0.39 bits. Estos valores indican una diferencia moderada pero significativa. El experto no genera una distribución radicalmente distinta del azar, sino que restringe selectivamente dos botones (ataque 30.9% vs 50%, arriba 39.3% vs 50%) mientras mantiene izquierda y derecha cerca del 50%. Esta asimetría es la que la BC regularización preserva durante el fine-tuning.
+#grid(columns: (1fr, 1fr), gutter: 1em,
+  [
+    La divergencia KL entre la distribución de acción experta y aleatoria es de 1.34 bits, y la divergencia `JS` (simétrica) es de 0.39 bits. Estos valores indican una diferencia moderada pero significativa. El experto no genera una distribución radicalmente distinta del azar, sino que restringe selectivamente dos botones (ataque 30.9% vs 50%, arriba 39.3% vs 50%) mientras mantiene izquierda y derecha cerca del 50%. Esta asimetría es la que la BC regularización preserva durante el fine-tuning.
 
-La entropía media de los segmentos de acción experta (ventanas de 32 frames) es de 4.28 bits sobre un máximo teórico de 4 bits por botón, con el 100% de los segmentos por encima de 3 bits. Esto indica que los datos expertos no contienen segmentos puramente repetitivos, y que el problema de sesgo no es la monotonia temporal sino el desbalance de clase por botón (ataque ON 31% vs OFF 69%).
-
-#figure(
-  image("imgs/eda_divergencia.svg", width: 75%),
-  caption: [Comparación porcentual de activación por botón entre experto y aleatorio. La divergencia `JS` global es de 0.39 bits, concentrada en ataque ($-19.1$ pp) y arriba ($-10.7$ pp).],
-) <fig:eda-kl>
+    La entropía media de los segmentos de acción experta (ventanas de 32 frames) es de 4.28 bits sobre un máximo teórico de 4 bits por botón, con el 100% de los segmentos por encima de 3 bits. Esto indica que los datos expertos no contienen segmentos puramente repetitivos, y que el problema de sesgo no es la monotonia temporal sino el desbalance de clase por botón (ataque ON 31% vs OFF 69%).
+  ],
+  [
+    #figure(
+      image("imgs/eda_divergencia.svg", width: 100%),
+      caption: [Comparación porcentual de activación por botón entre experto y aleatorio. La divergencia `JS` global es de 0.39 bits, concentrada en ataque ($-19.1$ pp) y arriba ($-10.7$ pp).],
+    ) <fig:eda-kl>
+  ],
+)
 
 = Agentes de Referencia
 
