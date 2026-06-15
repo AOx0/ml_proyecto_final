@@ -376,7 +376,7 @@ En cada iteración de entrenamiento A2C, el agente juega partidas reales contra 
 
 2. *Cómputo de ventajas*. Para cada transición, se calcula la ventaja GAE $A_t = sum_(l=0)^(T-t-1) (gamma lambda)^l delta_{t+l}$ donde $delta_t = r_t + gamma V(s_{t+1}) - V(s_t)$ es el error TD, con $gamma = 0.99$ y $lambda = 0.95$.
 
-3. *Actualización de política*. La PolicyHead (64 $->$ 64 $->$ 4, 4,420 params) produce logits para 4 Bernoullis independientes. La pérdida del actor es $L_"actor" = -1/N sum_t A_t log pi(a_t | s_t) + 0.02 H(pi)$ donde $H$ es la entropia que mantiene exploración.
+3. *Actualización de política*. La PolicyHead (64 $->$ 64 $->$ 4, 4,420 params) produce logits para 4 Bernoullis independientes. La pérdida del actor es $L_"actor" = -1/N sum_t A_t log pi(a_t | s_t) + 0.02 H(pi)$ donde $H$ es la entropía que mantiene exploración.
 
 4. *Actualización de valor*. La ValueHead (53 $->$ 64 $->$ 1, 3,521 params) opera sobre la observación cruda (no sobre el latente) y se entrena con MSE contra los retornos descontados $G_t = sum_{l=0} r_{t+l} gamma^l$.
 
