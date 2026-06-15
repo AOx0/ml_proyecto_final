@@ -214,41 +214,48 @@ La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado 
 
 #let ntxt(size: 7pt, bold: false, fill: rgb("37474F"), body) = text(size: size, weight: if bold { "bold" } else { "regular" }, fill: fill, hyphenate: false, body)
 #let nsub(body) = text(size: 5.5pt, fill: rgb("546E7A"), hyphenate: false, body)
+#let nd(name, subtext) = box(inset: 3pt, align(center + horizon, {
+  ntxt(bold: true)[#name]
+  linebreak()
+  nsub[#subtext]
+}))
 
 #figure(
   align(center)[
     #text(size: 10pt, weight: "bold", fill: rgb("E65100"))[FASE 1: Preentrenamiento JEPA (autosupervisado)]
 
     #diagram(
-      spacing: (1.5cm, 1.0cm),
-      node-stroke: 0.5pt + rgb("455A64"),
-      node-corner-radius: 4pt,
+      spacing: (2.2cm, 1.3cm),
+      node-stroke: 0.8pt + rgb("37474F"),
+      node-corner-radius: 6pt,
 
-      node((0,0), box(inset: 1pt, align(center + horizon, ntxt[$o_t$ #linebreak() #nsub[53-dim]])), fill: rgb("C8E6C9"), width: 1.5cm, height: 0.75cm),
-      node((2,0), box(inset: 1pt, align(center + horizon, ntxt[$o_{t+1}$ #linebreak() #nsub[53-dim]])), fill: rgb("C8E6C9"), width: 1.5cm, height: 0.75cm),
-      node((4,0), box(inset: 1pt, align(center + horizon, ntxt[$a_t$ #linebreak() #nsub[8-dim]])), fill: rgb("C8E6C9"), width: 1.3cm, height: 0.75cm),
+      node((0,0), nd([$o_t$], [obs 53-dim]), fill: rgb("C8E6C9")),
+      node((1,0), nd([$a_t$], [action 8-dim]), fill: rgb("C8E6C9")),
+      node((2,0), nd([$o_{t+1}$], [obs 53-dim]), fill: rgb("C8E6C9")),
 
-      node((0,1), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[Encoder])), fill: rgb("FFE0B2"), width: 2.0cm, height: 0.85cm),
-      node((2,1), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[TargetEnc])), fill: rgb("FFE0B2"), width: 2.0cm, height: 0.85cm),
-      node((4,1), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[Predictor])), fill: rgb("BBDEFB"), width: 2.0cm, height: 0.85cm),
-      node((5.5,1), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[Heads])), fill: rgb("BBDEFB"), width: 1.4cm, height: 0.85cm),
+      node((0,1), nd([Encoder], [online 3.3K]), fill: rgb("FFE0B2")),
+      node((2,1), nd([Target Enc], [EMA tau=0.996]), fill: rgb("FFE0B2")),
 
-      node((0,2), box(inset: 1pt, align(center + horizon, ntxt[$z_t$ #linebreak() #nsub[64-dim]])), fill: rgb("E1BEE7"), width: 1.3cm, height: 0.7cm),
-      node((2,2), box(inset: 1pt, align(center + horizon, ntxt[$z_{t+1}$ #linebreak() #nsub[sg]])), fill: rgb("E1BEE7"), width: 1.3cm, height: 0.7cm),
-      node((4,2), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[MSE])), fill: rgb("F8BBD0"), width: 1.8cm, height: 0.75cm),
-      node((5.5,2), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[BCE])), fill: rgb("F8BBD0"), width: 1.4cm, height: 0.75cm),
+      node((0,2), nd([$z_t$], [64-dim]), fill: rgb("E1BEE7")),
+      node((2,2), nd([$z_{t+1}$], [stop-grad 64-dim]), fill: rgb("E1BEE7")),
 
-      edge((0,0), (0,1), label: text(size: 5.5pt, fill: rgb("78909C"))[norm]),
-      edge((2,0), (2,1), label: text(size: 5.5pt, fill: rgb("78909C"))[norm]),
-      edge((4,0), (4,1), label: text(size: 5.5pt, fill: rgb("78909C"))[cond]),
+      node((1,3), nd([Predictor], [23K multi-step]), fill: rgb("BBDEFB")),
+      node((1,4), nd([MSE Loss], [reconstruction]), fill: rgb("F8BBD0")),
+
+      node((3,1), nd([Aux+Opp Heads], [BCE 8.4K]), fill: rgb("BBDEFB")),
+      node((3,2), nd([BCE Loss], [anchoring]), fill: rgb("F8BBD0")),
+
+      edge((0,0), (0,1)),
+      edge((2,0), (2,1)),
       edge((0,1), (0,2)),
-      edge((2,1), (2,2)),
-      edge((0,2), (4,1), label: text(size: 5.5pt, fill: rgb("78909C"))[z_t]),
-      edge((4,1), (4,2)),
-      edge((2,2), (4,2), "--", label: text(size: 5.5pt, fill: rgb("78909C"))[target]),
-      edge((0,2), (5.5,1), "--"),
-      edge((5.5,1), (5.5,2)),
-      edge((0,1), (2,1), "--", label: text(size: 5.5pt, fill: rgb("78909C"))[EMA]),
+      edge((2,1), (2,2), "->", stroke: (dash: "dashed", paint: rgb("78909C")), label: text(size: 6pt, fill: rgb("78909C"))[sg]),
+      edge((1,0), (1,3), label: text(size: 6pt, fill: rgb("78909C"))[cond]),
+      edge((0,2), (1,3), label: text(size: 6pt, fill: rgb("78909C"))[$z_t$]),
+      edge((2,2), (1,3), label: text(size: 6pt, fill: rgb("78909C"))[target]),
+      edge((1,3), (1,4)),
+      edge((0,1), (2,1), "->", stroke: (dash: "dashed", paint: rgb("78909C")), label: text(size: 6pt, fill: rgb("78909C"))[EMA]),
+      edge((0,2), (3,1), "--", label: text(size: 6pt, fill: rgb("78909C"))[shared]),
+      edge((3,1), (3,2)),
     )
 
     #v(0.5cm)
@@ -256,32 +263,30 @@ La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado 
     #text(size: 10pt, weight: "bold", fill: rgb("1565C0"))[FASE 2: Fine-tuning A2C (encoder congelado)]
 
     #diagram(
-      spacing: (1.5cm, 1.0cm),
-      node-stroke: 0.5pt + rgb("455A64"),
-      node-corner-radius: 4pt,
+      spacing: (2.2cm, 1.3cm),
+      node-stroke: 0.8pt + rgb("37474F"),
+      node-corner-radius: 6pt,
 
-      node((0,0), box(inset: 1pt, align(center + horizon, ntxt[$o_t$ norm #linebreak() #nsub[53-dim]])), fill: rgb("C8E6C9"), width: 1.5cm, height: 0.75cm),
-      node((5.5,0), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[BC Reg])), fill: rgb("F8BBD0"), width: 1.4cm, height: 0.8cm),
-
-      node((0,1), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[Encoder #linebreak() CONGELADO])), fill: rgb("FFE0B2"), width: 2.0cm, height: 0.95cm),
-      node((2.5,1), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[ValueHead])), fill: rgb("BBDEFB"), width: 1.6cm, height: 0.85cm),
-      node((4,1), box(inset: 1pt, align(center + horizon, ntxt[$V(s)$])), fill: rgb("E1BEE7"), width: 1.3cm, height: 0.75cm),
-      node((5.5,1), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[DenseReward])), fill: rgb("F8BBD0"), width: 1.5cm, height: 0.85cm),
-
-      node((1,2), box(inset: 1pt, align(center + horizon, ntxt[$z_t$ #linebreak() #nsub[64-dim]])), fill: rgb("E1BEE7"), width: 1.3cm, height: 0.7cm),
-      node((2.5,2), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[PolicyHead])), fill: rgb("BBDEFB"), width: 1.6cm, height: 0.85cm),
-      node((4,2), box(inset: 1pt, align(center + horizon, ntxt[pi(a|s)])), fill: rgb("E1BEE7"), width: 1.4cm, height: 0.75cm),
-      node((5.5,2), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[Currículum])), fill: rgb("F8BBD0"), width: 1.4cm, height: 0.85cm),
+      node((0,0), nd([$o_t$], [obs 53-dim]), fill: rgb("C8E6C9")),
+      node((0,1), nd([Encoder], [FROZEN 3.3K]), fill: rgb("FFE0B2")),
+      node((2,1), nd([ValueHead], [53>64>1, 3.5K]), fill: rgb("BBDEFB")),
+      node((0,2), nd([$z_t$], [64-dim]), fill: rgb("E1BEE7")),
+      node((1,2), nd([PolicyHead], [64>64>4, 4.4K]), fill: rgb("BBDEFB")),
+      node((1,3), nd([$pi(a|s)$], [4 Bernoullis]), fill: rgb("E1BEE7")),
+      node((2,3), nd([$V(s)$], [value estimate]), fill: rgb("E1BEE7")),
+      node((3,2), nd([DenseReward], [15+ signals]), fill: rgb("F8BBD0")),
+      node((3,3), nd([BC Reg], [lambda=0.5]), fill: rgb("F8BBD0")),
+      node((3,4), nd([Currículum], [5 opponents]), fill: rgb("F8BBD0")),
 
       edge((0,0), (0,1)),
-      edge((0,1), (1,2)),
-      edge((1,2), (2.5,2)),
-      edge((2.5,2), (4,2)),
-      edge((0,0), (2.5,1), "--", label: text(size: 5.5pt, fill: rgb("78909C"))[obs]),
-      edge((2.5,1), (4,1)),
-      edge((2.5,2), (5.5,0), "--", label: text(size: 5.5pt, fill: rgb("78909C"))[BCE]),
-      edge((5.5,1), (4,1), "--", label: text(size: 5.5pt, fill: rgb("78909C"))[r_t]),
-      edge((5.5,2), (5.5,1), "--"),
+      edge((0,0), (2,1), "--", label: text(size: 6pt, fill: rgb("78909C"))[obs raw]),
+      edge((0,1), (0,2), label: text(size: 6pt, fill: rgb("78909C"))[frozen]),
+      edge((0,2), (1,2), label: text(size: 6pt, fill: rgb("78909C"))[$z_t$]),
+      edge((1,2), (1,3)),
+      edge((2,1), (2,3)),
+      edge((3,2), (2,3), "--", label: text(size: 6pt, fill: rgb("78909C"))[$r_t$]),
+      edge((3,3), (1,2), "--", label: text(size: 6pt, fill: rgb("78909C"))[BC loss]),
+      edge((3,4), (3,3)),
     )
   ],
   caption: [Arquitectura completa del modelo. Fase 1 (naranja): preentrenamiento JEPA autosupervisado con encoder online MLP 53>128>128>64 (3,312 params), target encoder EMA (tau=0.996), predictor (z,a)>z_pred multi-step k in {1,4,16}, heads auxiliares (Aux+Opp) con BCE, y VICReg anti-colapso. Fase 2 (azul): fine-tuning A2C con encoder congelado, policy head 64>64>4 (4,420 params), cabeza de valor 53>64>1 (3,521 params), BC regularización (lam=0.5), dense reward (15+ señales), y currículum secuencial (5 oponentes).],
