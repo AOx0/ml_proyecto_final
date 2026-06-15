@@ -268,14 +268,14 @@ if a2c_data:
     c_vals = [color_vals_a2c[exp_order.index(e)] for e in existing_exp]
 
     chart_a2c = alt.Chart(alt.Data(values=a2c_data)).mark_line(point=True, strokeWidth=2.5).encode(
-        x=alt.X("iteracion:Q", title="Iteracion de A2C", axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
+        x=alt.X("iteracion:Q", title="Iteración de A2C", axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
         y=alt.Y("win_rate:Q", title="Win rate (%)", scale=alt.Scale(domain=[0, 110]),
                  axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
-        color=alt.Color("experimento:N", title="Configuracion", sort=existing_exp,
+        color=alt.Color("experimento:N", title="Configuración", sort=existing_exp,
                         scale=alt.Scale(range=c_vals)),
     ).properties(
         width=550, height=300,
-        title="Progresion del entrenamiento A2C (eval. 10 partidas)"
+        title="Progresión del entrenamiento A2C (eval. 10 partidas)"
     )
     chart_a2c.save(f"{OUT}/a2c_training_progress.svg")
     print(f"Saved {OUT}/a2c_training_progress.svg")
@@ -330,10 +330,10 @@ vline = alt.Chart(alt.Data(values=[{"x": 30}])).mark_rule(
 ).encode(x="x:Q")
 
 chart_of = alt.Chart(alt.Data(values=overfit_data)).mark_line(point=True, strokeWidth=2.5).encode(
-    x=alt.X("iteracion:Q", title="Iteracion de A2C", axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
+    x=alt.X("iteracion:Q", title="Iteración de A2C", axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
     y=alt.Y("win_rate:Q", title="Win rate (%) vs Smesh Bot", scale=alt.Scale(domain=[0, 110]),
              axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
-    color=alt.Color("config:N", title="Configuracion", sort=existing_cfg,
+    color=alt.Color("config:N", title="Configuración", sort=existing_cfg,
                     scale=alt.Scale(range=c_vals_of)),
 ).properties(
     width=550, height=300,
@@ -462,12 +462,12 @@ top_idx = np.argsort(importance_pct)[::-1][:20]
 
 NAME_MAP = {
     "p0_x": "x (agente)", "p0_y": "y (agente)", "p0_vx": "vx (agente)",
-    "p0_vy": "vy (agente)", "p0_damage": "dano (P0)", "p0_facing": "direccion (P0)",
-    "p0_action_state": "est. accion (P0)", "p0_jumps_left": "saltos rest. (P0)",
+    "p0_vy": "vy (agente)", "p0_damage": "daño (P0)", "p0_facing": "dirección (P0)",
+    "p0_action_state": "est. acción (P0)", "p0_jumps_left": "saltos rest. (P0)",
     "p0_hitstun": "hitstun (P0)", "p0_is_grounded": "en suelo (P0)",
     "p0_recover_used": "recovery (P0)", "p1_x": "x (oponente)", "p1_y": "y (oponente)",
-    "p1_vx": "vx (oponente)", "p1_vy": "vy (oponente)", "p1_damage": "dano (P1)",
-    "p1_facing": "direccion (P1)", "p1_action_state": "est. accion (P1)",
+    "p1_vx": "vx (oponente)", "p1_vy": "vy (oponente)", "p1_damage": "daño (P1)",
+    "p1_facing": "dirección (P1)", "p1_action_state": "est. acción (P1)",
     "p1_hitstun": "hitstun (P1)", "p1_is_grounded": "en suelo (P1)",
     "p1_jumps_left": "saltos rest. (P1)", "p1_recover_used": "recovery (P1)",
     "stage_width": "ancho escenario", "blast_zone": "blast zone",

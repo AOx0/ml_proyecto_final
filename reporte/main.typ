@@ -488,7 +488,7 @@ Resultados de BC con codificador congelado:
   )
 )
 
-Estos resultados confirman la segunda predicción de la hipótesis. La clonación de comportamiento reproduce la distribución de acciones del experto, pero no puede corregir las deficiencias sistemicas del dato experto. El `DirectBC` MLP logra 95% contra Random Bot pero 0% contra Smesh Bot, lo que indica que la política imitada no generaliza a oponentes que contrarrestan las debilidades del experto (en particular, la pasividad en _edge-guarding_). El modelo `JEPA+Aux+BC` aprovecha las representaciones preentrenadas para mejorar marginalmente (97% vs Random, 6% vs Smesh), pero sin entrenamiento online el salto es insuficiente. El paso de 6% a 93% vs Smesh Bot se logra exclusivamente con A2C (siguiente sección), lo que valida que el aprendizaje online es indispensable para superar las limitaciones del dato offline.
+Estos resultados confirman la segunda predicción de la hipótesis. La clonación de comportamiento reproduce la distribución de acciones del experto, pero no puede corregir las deficiencias sistémicas del dato experto. El `DirectBC` MLP logra 95% contra Random Bot pero 0% contra Smesh Bot, lo que indica que la política imitada no generaliza a oponentes que contrarrestan las debilidades del experto (en particular, la pasividad en _edge-guarding_). El modelo `JEPA+Aux+BC` aprovecha las representaciones preentrenadas para mejorar marginalmente (97% vs Random, 6% vs Smesh), pero sin entrenamiento online el salto es insuficiente. El paso de 6% a 93% vs Smesh Bot se logra exclusivamente con A2C (siguiente sección), lo que valida que el aprendizaje online es indispensable para superar las limitaciones del dato offline.
 
 == A2C: Advantage Actor-Critic
 
@@ -535,7 +535,7 @@ La evolución del agente A2C sigue una cadena de warm-starts donde cada hito abo
 
 #figure(
   image("imgs/a2c_training_progress.svg", width: 80%),
-  caption: [Progresión del entrenamiento A2C. El agente con un solo oponente (azul) alcanza estabilidad rapido pero no generaliza. El entrenamiento simultaneo contra 5 oponentes (naranja) estanca en 40-60%. La combinación de BC reg + currículum (rojo) es la única que alcanza 100%.],
+  caption: [Progresión del entrenamiento A2C. El agente con un solo oponente (azul) alcanza estabilidad rápido pero no generaliza. El entrenamiento simultáneo contra 5 oponentes (naranja) estanca en 40-60%. La combinación de BC reg + currículum (rojo) es la única que alcanza 100%.],
 ) <fig:a2c-progress>
 
 === Resultados por Hito (3-Stock)
@@ -766,7 +766,7 @@ Con codificador descongelado (_joint_), el sobreajuste es menor pero el pico de 
 
 #figure(
   image("imgs/a2c_overfitting.svg", width: 80%),
-  caption: [Sobreajuste en entrenamiento prolongado. El codificador congelado (naranja) alcanza 100% en iter 60 pero colapsa a 35% en iter 100. El codificador descongelado (verde) es más estable pero con pico menor (80%). La linea vertical punteada marca la configuración óptima (30 iteraciones).],
+  caption: [Sobreajuste en entrenamiento prolongado. El codificador congelado (naranja) alcanza 100% en `iter` 60 pero colapsa a 35% en `iter` 100. El codificador descongelado (verde) es más estable pero con pico menor (80%). La línea vertical punteada marca la configuración óptima (30 iteraciones).],
 ) <fig:overfitting>
 
 La curva de sobreajuste del codificador congelado tiene una interpretación causal directa. Tras la iteración 40, la política se especializa en los episodios de entrenamiento más recientes, perdiendo la capacidad de generalizar a estados de juego no vistos. Dado que el codificador está congelado, la única fuente de variabilidad es la PolicyHead (4,420 parámetros), que al sobreajustarse reduce la entropía de la política hasta un punto donde solo produce acciones óptimas para los estados de entrenamiento pero subóptimas para estados nuevos. El codificador descongelado sufre menos sobreajuste porque los gradientes de A2C actualizan también el codificador, distribuyendo el ajuste entre más parámetros (7,732 vs 4,420), pero esta distribución reduce el pico de rendimiento porque las representaciones JEPA se degradan parcialmente.
@@ -927,7 +927,7 @@ Tres direcciones de mejora surgen directamente de las limitaciones identificadas
 
 Primera, el _edge-guarding_ es el cuello de botella principal. El 14% de derrotas contra Smesh Bot proviene exclusivamente de fallos en la conversión de daño a KO durante edge-guarding, y la causa raíz es la ausencia de demostraciones de edge-guarding agresivo en los datos de BC experto (99.7% de frames con el experto en el centro del escenario). Una solución directa es generar datos de edge-guarding con un agente algorítmico especializado (p. ej. un bot que persiga al oponente fuera del escenario) y reemplazar los frames de edge-guarding pasivo del dato de BC por estos datos especializados.
 
-Segunda, la OpponentHead no logra predecir acciones del oponente con exactitud significativa (52% vs 50% de azar). Una cabeza de oponente más efectiva requeriría un codificador temporal (GRU o transformer) que procese secuencias de observaciones del oponente para inferir su estrategia, en lugar de predecir desde una sola representación latente. Esto mejoraria también el MPC con horizontes largos, donde la información del oponente es crítica.
+Segunda, la OpponentHead no logra predecir acciones del oponente con exactitud significativa (52% vs 50% de azar). Una cabeza de oponente más efectiva requeriría un codificador temporal (GRU o transformer) que procese secuencias de observaciones del oponente para inferir su estrategia, en lugar de predecir desde una sola representación latente. Esto mejoraría también el MPC con horizontes largos, donde la información del oponente es crítica.
 
 Tercera, el entrenamiento simultáneo contra múltiples oponentes diluye el aprendizaje (3-23% vs 100% del currículum). PPO con clipping @schulman2017ppo podría estabilizar el entrenamiento multi-oponente al limitar la magnitud de las actualizaciones de política, evitando que el gradiente de un oponente destruya lo aprendido contra otro. La combinación de PPO + currículum + BC reg es la extensión más natural del trabajo actual.
 

@@ -114,28 +114,28 @@
   "head_accuracy": [
     {
       "boton": "izquierda",
-      "P0 (Aux)": 51.7,
-      "P1 (Opp)": 58.9
+      "P0 (Aux)": 52.5,
+      "P1 (Opp)": 59.2
     },
     {
       "boton": "derecha",
-      "P0 (Aux)": 53.1,
-      "P1 (Opp)": 58.7
+      "P0 (Aux)": 54.1,
+      "P1 (Opp)": 57.9
     },
     {
       "boton": "arriba",
-      "P0 (Aux)": 49.3,
-      "P1 (Opp)": 39.6
+      "P0 (Aux)": 49.9,
+      "P1 (Opp)": 40.2
     },
     {
       "boton": "ataque",
-      "P0 (Aux)": 56.3,
-      "P1 (Opp)": 59.8
+      "P0 (Aux)": 55.6,
+      "P1 (Opp)": 58.7
     },
     {
       "boton": "Global",
-      "P0 (Aux)": 52.6,
-      "P1 (Opp)": 54.3
+      "P0 (Aux)": 53.0,
+      "P1 (Opp)": 54.0
     }
   ],
   "a2c_progress": [
@@ -408,11 +408,11 @@
     }
   ],
   "inference": {
-    "mean_us": 80.8,
-    "median_us": 75.5,
-    "p99_us": 133.1,
-    "fps": 12381.0,
-    "headroom_vs_60fps": 206.0
+    "mean_us": 78.6,
+    "median_us": 75.8,
+    "p99_us": 131.4,
+    "fps": 12722.0,
+    "headroom_vs_60fps": 212.0
   },
   "feature_importance_top10": [
     {
@@ -421,7 +421,7 @@
       "rank": 1
     },
     {
-      "feature": "direccion (P0)",
+      "feature": "dirección (P0)",
       "importancia": 6.360000133514404,
       "rank": 2
     },
@@ -436,7 +436,7 @@
       "rank": 4
     },
     {
-      "feature": "est. accion (P1)",
+      "feature": "est. acción (P1)",
       "importancia": 3.5799999237060547,
       "rank": 5
     },
@@ -456,7 +456,7 @@
       "rank": 8
     },
     {
-      "feature": "direccion (P1)",
+      "feature": "dirección (P1)",
       "importancia": 2.859999895095825,
       "rank": 9
     },

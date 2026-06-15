@@ -39,10 +39,11 @@ words = [
   # Spanish technical terms (valid but unrecognized)
   "hiperparámetro", "hiperparámetros", "Hiperparámetro", "Hiperparámetros",
   "preentrenamiento", "Preentrenamiento", "preentrena", "preentrenado",
+  "preentrenadas", "preentrenar-then-finetune",
   "autosupervisado", "dimensionalidad",
   "contrafactualmente", "descongelamiento",
   "multi-oponente", "virtualizado",
-  "sobreajuste", "Interpretabilidad",
+  "sobreajuste", "Sobreajuste", "sobreajustarse", "Interpretabilidad",
   "esparsidad", "Esparsidad",
   "autocorrelacion", "Autocorrelacion", "autocorrelación", "Autocorrelación",
   "multicolinealidad", "bivariadas", "monotonia",
@@ -51,9 +52,12 @@ words = [
   "desbalance",
   "incrementalmente", "serializan", "subóptimas", "retropropagación",
   "varianza-invarianza-covarianza",
-  "preentrenar-then-finetune", "pretrain-then-finetune",
+  "pretrain-then-finetune",
   "Curric", "Curriculum", "Currículum",
   "Smesh-first",
+  "discriminativo", "marginalmente", "reposicionarse",
+  "correlaciona", "correlacionar", "mejoraría",
+  "knockback", "iter", "eval",
 
   # Typst / code syntax
   "typ", "tablex", "cellx", "grayc", "hc", "nsub", "ntxt",
@@ -76,6 +80,14 @@ words = [
   "trunc", "TitleParams", "fontSize", "labelAngle", "cornerRadiusTopLeft",
   "cornerRadiusTopRight", "btn", "corrcoef", "stage", "blast",
   "autocorrelation", "Autocorrelation", "Autocorrelacion",
+
+  # Python/chart labels (false positives from --stdin mode)
+  "pretraining", "PRETRAINING", "AuxHead", "OppHead", "dicts",
+  "ep", "Deduplicate", "Epoch", "nJEPA", "nExpert", "accuracies",
+  "acc", "nTop", "nSaved", "nDONE", "iter",
+  "config", "eval", "evals", "Warmup", "ctx",
+  "td", "wr", "opp", "c_td_warm", "c_td_alone",
+  "value_head_state_dict", "cpu",
 ]
 
 files = ["vendor/**", "scripts/**", "**/*.bib"]
