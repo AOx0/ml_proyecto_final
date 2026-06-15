@@ -1,5 +1,5 @@
 [ignore]
-files = ["vendor/**", "scripts/**", "**/*.bib"]
+files = ["vendor/**", "scripts/**", "**/*.bib", ".gitignore"]
 words = ["JEPA", "V-JEPA", "C-JEPA", "TD-JEPA", "I-JEPA", "LeCun", "Bagatella", "brockman", "mnih", "assran", "bardes", "nam", "bagatella", "hendrycks", "schulman", "kingma", "grill", "hafner", "pomerleau", "ross", "rubinstein", "sutton", "gym", "alvinn", "adam", "a3c", "dqn", "ppo", "gae", "dreamer", "dreamerv3", "path", "vicreg", "byol", "rr", "smesh", "cjepa", "tdjepa", "ijepa", "vjepa", "GRU", "MLP", "LSTM", "GELU", "ReLU", "Smesh", "SmeshLite", "SmeshBot", "QTable", "QTable-RR", "QTable-Smesh", "VICReg", "BCE", "MSE", "EMA", "GAE", "MPC", "CEM", "Dream-MPC", "A2C", "PPO", "RL", "BC", "KO", "ID", "PolicyHead", "ValueHead", "DenseReward", "OpponentHead", "AuxiliaryHead", "SmeshEncoder", "SmeshTargetEncoder", "SmeshPredictor", "VICRegLoss", "rollout", "rollouts", "autoregresivo", "hitstun", "sweetspot", "sweetspots", "raycast", "RaycastSensors", "groundpoint", "respawn", "cooldown", "jitter", "hardcodeada", "hardcodeadas", "NormalizeObs", "SmeshLiteEnv", "QTableStateOracle", "logits", "Bernoullis", "overfitting", "hiperparámetro", "hiperparámetros", "preentrenamiento", "preentrena", "preentrenadas", "autosupervisado", "dimensionalidad", "contrafactualmente", "descongelamiento", "multi-oponente", "Splatoon", "Fortnite", "Royale", "params", "iters", "coeff", "dmg", "ko", "dx", "dy", "vx", "vy", "dvx", "dvy", "sg", "cond", "pred", "stk", "WR", "dom", "JSON", "ICML", "ICLR", "royale", "px", "virtualizado", "Curric", "Curriculum", "Smesh-first", "autocorrelation", "stationarity", "multicollinearity",
   "p0", "p1", "feat", "Feature", "data", "obs", "actions",
   "full", "single", "none", "Random", "Bot", "Izquierda", "Derecha",
@@ -14,5 +14,6 @@ words = ["JEPA", "V-JEPA", "C-JEPA", "TD-JEPA", "I-JEPA", "LeCun", "Bagatella", 
   "c_td_warm", "c_td_alone", "value_head_state_dict",
   "boton", "variant", "epoch", "loss", "rank", "feature",
   "importancia", "iteracion", "P0", "P1",
+  "value",
   "gitkeep", "pycache", "pyc", "venv", "mlruns", "mlartifacts", "mlflow", "ipynb",
 ]

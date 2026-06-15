@@ -90,6 +90,7 @@ words = [
   "value_head_state_dict", "cpu",
   "boton", "variant", "epoch", "loss", "rank", "feature",
   "importancia", "iteracion", "P0", "P1",
+  "value",
 ]
 
 files = ["vendor/**", "scripts/**", "**/*.bib"]
