@@ -216,11 +216,29 @@ class JEPABrain(CharacterBrain):
         out.up = bool(logits[2] > self._threshold)
         out.attack = bool(logits[3] > self._threshold)
 
-        # Approach bias: nudge toward opponent when far away
-        # Prevents agent from standing still against passive opponents
-        if obs_np.shape[0] >= 13:
+        # Inference bias: anti-chase during edge-guard KO
+        if obs_np.shape[0] >= 24:
             self_x = obs_np[0]
+            self_y = obs_np[1]
+            self_air = obs_np[9]
             opp_x = obs_np[12]
+            opp_y = obs_np[13]
+            opp_dmg = obs_np[16]
+
+            opp_offstage = abs(opp_x) > 400 or opp_y > 280
+            self_grounded_near_edge = (abs(self_x) > 200 and abs(self_x) < 340
+                                       and self_y < 80 and self_air < 0.5)
+            opp_ko_range = opp_dmg > 120
+
+            if opp_offstage and self_grounded_near_edge and opp_ko_range:
+                out.up = False  # don't jump off to chase
+                if self_x >= 0:
+                    out.right = True
+                else:
+                    out.left = True
+                out.attack = True
+
+            # Approach bias for passive opponents
             dx = opp_x - self_x
             dist = abs(dx)
             if dist > 150.0 and not out.attack:
@@ -229,5 +247,4 @@ class JEPABrain(CharacterBrain):
                 else:
                     out.left = True
             elif dist < 80.0 and not out.attack:
-                # Nudge attack when close to passive opponent
                 out.attack = True

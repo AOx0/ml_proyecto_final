@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 import torch
+import torch.nn as nn
 from torch.utils.data import DataLoader
 
 from src.models.jepa import SmeshJEPA
@@ -25,6 +26,71 @@ from src.models.dataset import SmeshTrajectoryDataset
 
 
 # ctx:annotate train_jepa
+def _warm_start_c_td_model(
+    source_checkpoint: str,
+    model: SmeshJEPA,
+    device: str = "cpu",
+) -> dict:
+    """Warm-start a C-JEPA+TD-JEPA model from an existing well-trained JEPA checkpoint.
+
+    Copies all compatible weights (encoder, target_encoder, predictor backbone,
+    aux_head). For the TD-JEPA predictor, copies the old net[0]'s latent+action
+    columns and randomly initializes the new opp_latent columns. For C-JEPA,
+    initializes split_head and merge_head as identity matrices so z passes
+    through unchanged at the start of training.
+
+    Returns dict with obs_mean/obs_std from the source checkpoint.
+    """
+    src = torch.load(source_checkpoint, map_location=device, weights_only=False)
+    src_enc = src.get("encoder_state_dict", {})
+    src_pred = src.get("predictor_state_dict", {})
+    src_aux = src.get("aux_head_state_dict", {})
+    src_obs_mean = src.get("obs_mean")
+    src_obs_std = src.get("obs_std")
+
+    # 1. Copy encoder weights (identical architecture)
+    if src_enc:
+        model.encoder.load_state_dict(src_enc, strict=True)
+        print(f"  Warm-start: copied encoder ({len(src_enc)} tensors)")
+
+    # 2. Copy target encoder (same architecture as encoder)
+    model.target_encoder.net.load_state_dict(src_enc, strict=True)
+    print(f"  Warm-start: copied target encoder")
+
+    # 3. Predictor: copy compatible layers
+    #    Standard predictor net[0]: (hidden, latent+action) = (128, 64+8) = (128, 72)
+    #    TD-JEPA predictor net[0]: (hidden, latent+action+opp_latent) = (128, 64+8+32) = (128, 104)
+    #    Strategy: copy first 72 columns from source, init remaining 32 randomly
+    if src_pred and model.td_jepa:
+        old_w = src_pred["net.0.weight"]  # (128, 72)
+        old_b = src_pred["net.0.bias"]    # (128,)
+        new_w = model.predictor.net[0].weight.data  # (128, 104)
+        new_w[:, :old_w.shape[1]] = old_w
+        model.predictor.net[0].bias.data.copy_(old_b)
+        # Copy deeper layers (identical shape)
+        model.predictor.net[2].weight.data.copy_(src_pred["net.2.weight"])
+        model.predictor.net[2].bias.data.copy_(src_pred["net.2.bias"])
+        model.predictor.net[4].weight.data.copy_(src_pred["net.4.weight"])
+        model.predictor.net[4].bias.data.copy_(src_pred["net.4.bias"])
+        print(f"  Warm-start: copied predictor backbone (first {old_w.shape[1]} of {new_w.shape[1]} input cols)")
+    elif src_pred and not model.td_jepa:
+        model.predictor.load_state_dict(src_pred, strict=True)
+        print(f"  Warm-start: copied predictor (full)")
+
+    # 4. C-JEPA: initialize split_head and merge_head as identity
+    if model.c_jepa:
+        nn.init.eye_(model.split_head.weight)
+        nn.init.eye_(model.merge_head.weight)
+        print(f"  Warm-start: initialized split_head & merge_head as identity matrices")
+
+    # 5. Copy aux_head if present
+    if src_aux and model.aux_head is not None:
+        model.aux_head.load_state_dict(src_aux, strict=True)
+        print(f"  Warm-start: copied aux_head")
+
+    return {"obs_mean": src_obs_mean, "obs_std": src_obs_std}
+
+
 def train_jepa(
     data_path: str,
     output_path: str,
@@ -43,10 +109,16 @@ def train_jepa(
     multi_step_weights: dict | None = None,
     aux_weight: float = 0.0,
     opponent_weight: float = 0.0,
+    c_jepa: bool = False,
+    c_jepa_mask_prob: float = 0.3,
+    td_jepa: bool = False,
+    warm_start_jepa: str | None = None,
     attention: bool = False,
     d_model: int = 64,
     n_heads: int = 4,
     n_attn_layers: int = 1,
+    freeze_encoder: bool = False,
+    encoder_lr: float | None = None,
     log_interval: int = 100,
     save_interval: int = 10,
     device: str = "cpu",
@@ -96,6 +168,9 @@ def train_jepa(
             multi_step_weights=multi_step_weights,
             aux_weight=aux_weight,
             opponent_weight=opponent_weight,
+            c_jepa=c_jepa,
+            c_jepa_mask_prob=c_jepa_mask_prob,
+            td_jepa=td_jepa,
         ).to(device)
     else:
         model = SmeshJEPA(
@@ -111,19 +186,71 @@ def train_jepa(
             multi_step_weights=multi_step_weights,
             aux_weight=aux_weight,
             opponent_weight=opponent_weight,
+            c_jepa=c_jepa,
+            c_jepa_mask_prob=c_jepa_mask_prob,
+            td_jepa=td_jepa,
         ).to(device)
 
     params = model.count_parameters()
     print(f"Model parameters: {params}")
 
-    optimizer = torch.optim.AdamW(
-        filter(lambda p: p.requires_grad, model.parameters()),
-        lr=lr,
-        weight_decay=1e-4,
-    )
+    # Freeze encoder if requested (V-JEPA 2-AC paradigm: only train new components)
+    if freeze_encoder:
+        for p in model.encoder.parameters():
+            p.requires_grad = False
+        for p in model.target_encoder.net.parameters():
+            p.requires_grad = False
+        print("Froze encoder and target encoder")
+
+    # Build optimizer with optional differential LR
+    param_groups = []
+    new_params = []  # C-JEPA/TD-JEPA new components
+    existing_params = []  # predictor backbone + aux_head
+
+    if freeze_encoder:
+        # Only train new components + predictor + aux_head
+        if model.c_jepa:
+            new_params.extend(model.split_head.parameters())
+            new_params.extend(model.merge_head.parameters())
+            new_params.extend(model.opp_reconstruct.parameters())
+        if model.td_jepa and hasattr(model.predictor, 'opp_encoder'):
+            new_params.extend(model.predictor.opp_encoder.parameters())
+            # Predictor existing layers
+            existing_params.extend(model.predictor.net.parameters())
+        if model.aux_head is not None:
+            existing_params.extend(model.aux_head.parameters())
+
+        new_lr = lr
+        existing_lr = encoder_lr if encoder_lr is not None else lr * 0.1
+        param_groups = []
+        if new_params:
+            param_groups.append({'params': new_params, 'lr': new_lr})
+        if existing_params:
+            param_groups.append({'params': existing_params, 'lr': existing_lr})
+        if not param_groups:
+            # Fallback: train everything not frozen
+            param_groups = [{'params': filter(lambda p: p.requires_grad, model.parameters()), 'lr': lr}]
+        optimizer = torch.optim.AdamW(param_groups, weight_decay=1e-4)
+        print(f"Optimizer: new_params lr={new_lr}, existing_params lr={existing_lr}")
+    else:
+        optimizer = torch.optim.AdamW(
+            filter(lambda p: p.requires_grad, model.parameters()),
+            lr=lr,
+            weight_decay=1e-4,
+        )
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Warm-start from existing checkpoint if requested
+    obs_mean = dataset.obs_mean
+    obs_std = dataset.obs_std
+    if warm_start_jepa is not None:
+        ws_info = _warm_start_c_td_model(warm_start_jepa, model, device)
+        if ws_info.get("obs_mean") is not None:
+            obs_mean = ws_info["obs_mean"]
+            obs_std = ws_info["obs_std"]
+        print(f"Warm-started from {warm_start_jepa}")
 
     global_step = 0
     best_loss = float("inf")
@@ -160,17 +287,21 @@ def train_jepa(
             epoch_opp = result.get("opponent_loss", 0.0)
             if isinstance(epoch_opp, torch.Tensor):
                 epoch_opp = epoch_opp.item()
+            epoch_cjepa = result.get("c_jepa_loss", 0.0)
+            if isinstance(epoch_cjepa, torch.Tensor):
+                epoch_cjepa = epoch_cjepa.item()
             n_batches += 1
             global_step += 1
 
             if global_step % log_interval == 0:
                 aux_str = f" aux={epoch_aux:.4f}" if aux_weight > 0 else ""
                 opp_str = f" opp={epoch_opp:.4f}" if opponent_weight > 0 else ""
+                c_jepa_str = f" cjepa={epoch_cjepa:.4f}" if c_jepa else ""
                 print(
                     f"  step {global_step}: loss={loss.item():.4f} "
                     f"pred={result['pred_loss'].item():.4f} "
                     f"vicreg={result['vicreg_loss'].item():.4f}"
-                    f"{aux_str}{opp_str} "
+                    f"{aux_str}{opp_str}{c_jepa_str} "
                     f"steps={result['pred_losses']}"
                 )
 
@@ -227,6 +358,9 @@ def _save_checkpoint(
         "action_dim": model.action_dim,
         "aux_weight": model.aux_weight,
         "opponent_weight": model.opponent_weight,
+        "c_jepa": model.c_jepa,
+        "c_jepa_mask_prob": model.c_jepa_mask_prob,
+        "td_jepa": model.td_jepa,
         "obs_mean": obs_mean,
         "obs_std": obs_std,
     }
@@ -269,6 +403,18 @@ def main():
                         help="Weight for auxiliary action prediction loss (0=disabled, try 0.5-2.0)")
     parser.add_argument("--opponent-weight", type=float, default=0.0,
                         help="Weight for opponent (P1) action prediction loss (0=disabled, try 0.5-2.0)")
+    parser.add_argument("--c-jepa", action="store_true",
+                        help="Enable C-JEPA object-level latent masking (split z into z_self + z_opp, randomly mask z_opp)")
+    parser.add_argument("--c-jepa-mask-prob", type=float, default=0.3,
+                        help="Probability of masking z_opp each training step (default 0.3)")
+    parser.add_argument("--td-jepa", action="store_true",
+                        help="Enable TD-JEPA policy-conditioned predictor (conditions on opponent obs)")
+    parser.add_argument("--warm-start-jepa", type=str, default=None,
+                        help="Path to existing JEPA checkpoint for warm-starting C-JEPA+TD-JEPA model (copies encoder, target_encoder, aux_head, compatible predictor weights)")
+    parser.add_argument("--freeze-encoder", action="store_true",
+                        help="Freeze encoder and target encoder during training (V-JEPA 2-AC paradigm). Only train new C-JEPA/TD-JEPA components + predictor + aux_head.")
+    parser.add_argument("--encoder-lr", type=float, default=None,
+                        help="Learning rate for existing predictor + aux_head params when --freeze-encoder is used (default: lr * 0.1)")
     parser.add_argument("--log-interval", type=int, default=100)
     parser.add_argument("--save-interval", type=int, default=10)
     parser.add_argument("--device", default="cpu")
@@ -299,6 +445,12 @@ def main():
         multi_step_weights=msw,
         aux_weight=args.aux_weight,
         opponent_weight=args.opponent_weight,
+        c_jepa=args.c_jepa,
+        c_jepa_mask_prob=args.c_jepa_mask_prob,
+        td_jepa=args.td_jepa,
+        warm_start_jepa=args.warm_start_jepa,
+        freeze_encoder=args.freeze_encoder,
+        encoder_lr=args.encoder_lr,
         attention=args.attention,
         d_model=args.d_model,
         n_heads=args.n_heads,

@@ -45,6 +45,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.distributions import Bernoulli
+from torch.utils.data import DataLoader
 
 from smeshlite.env import SmeshLiteEnv
 from smeshlite.core.brain import CharacterBrain
@@ -146,14 +147,60 @@ class EpisodeBuffer:
 # =========================================================================
 
 # ctx:annotate PolicyWrapper
+def _apply_edge_guard_bias(action: np.ndarray, raw_obs: np.ndarray) -> np.ndarray:
+    """Apply inference-time anti-chase bias during edge-guard KO situations.
+
+    Targets a single failure mode: when the agent is grounded near
+    the stage edge, the opponent is offstage at KO-range damage,
+    and the agent would jump off to chase. In this case only,
+    override: stay grounded, don't jump, attack toward the edge.
+
+    This is deliberately minimal -- no approach bias, no recovery
+    bias, no attack nudges. Those belong in training, not inference.
+    """
+    if raw_obs.shape[0] < 24:
+        return action
+
+    self_x = raw_obs[0]
+    self_y = raw_obs[1]
+    self_air = raw_obs[9]
+    opp_x = raw_obs[12]
+    opp_y = raw_obs[13]
+    opp_dmg = raw_obs[16]
+
+    # Only when agent is grounded near the edge, opponent is
+    # clearly offstage at KO damage, and agent is about to jump
+    opp_clearly_offstage = abs(opp_x) > 400 or opp_y > 280
+    self_grounded_near_edge = (abs(self_x) > 200 and abs(self_x) < 340
+                               and self_y < 80 and self_air < 0.5)
+    opp_ko_range = opp_dmg > 120
+
+    if opp_clearly_offstage and self_grounded_near_edge and opp_ko_range:
+        # Stay grounded, don't chase offstage
+        action[2] = 0  # DON'T jump
+        # Move slightly toward edge and attack
+        if self_x >= 0:
+            action[1] = 1  # right (toward edge)
+        else:
+            action[0] = 1  # left (toward edge)
+        action[3] = 1  # attack
+
+    return action
+
+
 class PolicyWrapper:
     """Wraps a policy model for action sampling and log-prob computation."""
 
-    def __init__(self, model: nn.Module, mode: str = "mlp", device: str = "cpu"):
+    def __init__(self, model: nn.Module, mode: str = "mlp", device: str = "cpu",
+                 edge_guard_bias: bool = False, context_frames: int = 0):
         self.model = model
         self.mode = mode
         self.device = device
         self._gru_hidden = None
+        self.edge_guard_bias = edge_guard_bias
+        self._last_raw_obs: np.ndarray | None = None
+        self._context_frames = context_frames  # Reset GRU hidden every K frames (0=inf)
+        self._frame_count = 0
 
     def select_action(self, obs: np.ndarray, explore: bool = True):
         """
@@ -169,6 +216,12 @@ class PolicyWrapper:
             value: scalar tensor (if value head available, else None)
         """
         obs_t = torch.from_numpy(obs).float().unsqueeze(0).to(self.device)
+
+        # Reset GRU hidden every context_frames to match training regime
+        self._frame_count += 1
+        if self._context_frames > 0 and self._frame_count > self._context_frames:
+            self._gru_hidden = None
+            self._frame_count = 1
 
         with torch.set_grad_enabled(explore):
             if self.mode == "jepa":
@@ -196,10 +249,25 @@ class PolicyWrapper:
             with torch.no_grad():
                 value = self.model.value_head(obs_t)[0]
 
-        return action.cpu().numpy().astype(np.int8), log_prob, value
+        action = action.cpu().numpy().astype(np.int8)
+
+        # Apply edge-guard inference bias during evaluation
+        if self.edge_guard_bias and not explore and self._last_raw_obs is not None:
+            action = _apply_edge_guard_bias(action, self._last_raw_obs)
+
+        return action, log_prob, value
+
+    def set_raw_obs(self, raw_obs: np.ndarray):
+        """Store the un-normalized observation for bias computation."""
+        self._last_raw_obs = raw_obs
 
     def reset_hidden(self):
         self._gru_hidden = None
+        self._last_raw_obs = None
+        self._frame_count = 0
+        # Also reset JEPAOnlinePolicy hidden state (GRU mode stores it there)
+        if hasattr(self.model, '_hidden'):
+            self.model._hidden = None
 
 
 # =========================================================================
@@ -220,6 +288,25 @@ class ValueHead(nn.Module):
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
         return self.net(obs).squeeze(-1)
+
+
+class ValueHeadLatent(nn.Module):
+    """Value head operating on latent representations.
+
+    For GRU-based policies, using latents instead of raw obs gives the
+    value function access to the same temporal context as the policy.
+    """
+
+    def __init__(self, latent_dim: int = 64, hidden_dim: int = 64):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(latent_dim, hidden_dim),
+            nn.GELU(),
+            nn.Linear(hidden_dim, 1),
+        )
+
+    def forward(self, z: torch.Tensor) -> torch.Tensor:
+        return self.net(z).squeeze(-1)
 
 
 # ctx:annotate ResidualHead
@@ -277,6 +364,56 @@ class JEPAOnlinePolicy(nn.Module):
             base_logits = base_logits + self.residual_head(z)
         return base_logits
 
+# ctx:annotate forward_batch
+    def forward_batch(self, obs: torch.Tensor,
+                      episode_lengths: list[int] | None = None) -> torch.Tensor:
+        """Batch forward for A2C training: (T, obs_dim) -> (T, 4).
+
+        For GRU, episode_lengths must be provided so hidden state is
+        reset at episode boundaries. Without it, falls back to
+        processing as one continuous sequence (legacy, less accurate).
+        """
+        logits, _ = self.forward_batch_with_latents(obs, episode_lengths)
+        return logits
+
+    def forward_batch_with_latents(self, obs: torch.Tensor,
+                                    episode_lengths: list[int] | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+        """Batch forward returning both logits (T, 4) and latents (T, latent_dim).
+
+        Latents are needed for the value head in GRU mode.
+        """
+        if self.encoder.mode == "gru":
+            if episode_lengths is not None:
+                # Process each episode separately, resetting hidden at boundaries
+                all_logits = []
+                all_z = []
+                offset = 0
+                for ep_len in episode_lengths:
+                    if ep_len == 0:
+                        continue
+                    ep_obs = obs[offset:offset + ep_len].unsqueeze(0)  # (1, T_ep, obs_dim)
+                    self._hidden = None  # Reset at episode boundary
+                    z, _ = self.encoder(ep_obs, return_all=True)  # (1, T_ep, latent)
+                    z = z.squeeze(0)  # (T_ep, latent)
+                    logits = self.policy_head(z)  # (T_ep, 4)
+                    if self.residual_head is not None:
+                        logits = logits + self.residual_head(z)
+                    all_logits.append(logits)
+                    all_z.append(z)
+                    offset += ep_len
+                return torch.cat(all_logits, dim=0), torch.cat(all_z, dim=0)
+            else:
+                # Legacy: process as one mega-sequence (no boundary awareness)
+                self._hidden = None
+                gru_out, _ = self.encoder.gru(obs.unsqueeze(0), None)
+                z = self.encoder.proj(gru_out).squeeze(0)  # (T, latent)
+        else:
+            z, _ = self.encoder(obs)  # (T, obs_dim) -> (T, latent)
+        logits = self.policy_head(z)
+        if self.residual_head is not None:
+            logits = logits + self.residual_head(z)
+        return logits, z
+
     def reset_hidden(self):
         self._hidden = None
 
@@ -305,6 +442,8 @@ def _make_env_for_opponent(
     dense_reward: bool = True,
     fighting_features: bool = False,
     reward_config: RewardConfig | None = None,
+    random_start: bool = False,
+    frame_stack: int = 0,
 ) -> gym.Env:
     """Create a SmeshLiteEnv with a specific opponent brain."""
     env = SmeshLiteEnv(
@@ -316,6 +455,19 @@ def _make_env_for_opponent(
     if fighting_features:
         from src.wrappers import FightingFeatures
         env = FightingFeatures(env)
+    if random_start:
+        from src.wrappers.random_start import RandomStartWrapper, RandomStartConfig
+        env = RandomStartWrapper(env, config=RandomStartConfig(
+            airborne_prob=0.3,
+            max_damage=120.0,
+            damage_alpha=2.0,
+            damage_beta=3.0,
+            scenario_mix_prob=0.15,
+            scenario_tags=("recovery", "edge_guard", "high_damage"),
+        ))
+    if frame_stack > 0:
+        from src.wrappers.frame_stack import FrameStackWrapper
+        env = FrameStackWrapper(env, k=frame_stack)
     if dense_reward:
         env = DenseReward(env, cfg=reward_config)
     return env
@@ -329,12 +481,23 @@ def collect_episodes(
     explore: bool = True,
     gamma: float = 0.99,
     opponent_envs: list[gym.Env] | None = None,
+    n_workers: int = 1,
+    reward_config: RewardConfig | None = None,
 ) -> list[EpisodeBuffer]:
     """Collect episodes by running the policy in the environment.
 
     When opponent_envs is provided (one env per opponent), episodes cycle
     through the envs so the agent faces all opponents during collection.
+
+    When n_workers > 1, episodes are collected in parallel using
+    multiprocessing. Each worker gets its own env copy.
     """
+    if n_workers > 1:
+        return _collect_episodes_parallel(
+            env, policy, n_episodes, obs_normalizer, explore, gamma,
+            opponent_envs, n_workers, reward_config=reward_config,
+        )
+
     episodes = []
     n_envs = len(opponent_envs) if opponent_envs else 1
 
@@ -356,6 +519,8 @@ def collect_episodes(
                 norm_obs = obs
 
             action, log_prob, value = policy.select_action(norm_obs, explore=explore)
+            # Store raw obs for edge-guard bias computation
+            policy.set_raw_obs(obs)
             # env expects (4,) for single mode
             step_action = action.astype(np.int8)
 
@@ -371,6 +536,73 @@ def collect_episodes(
             done = terminated or truncated
 
         episodes.append(buf)
+
+    return episodes
+
+
+def _collect_episodes_parallel(
+    env: gym.Env,
+    policy: PolicyWrapper,
+    n_episodes: int,
+    obs_normalizer: NormalizeObs | None,
+    explore: bool,
+    gamma: float,
+    opponent_envs: list[gym.Env] | None,
+    n_workers: int,
+    reward_config: RewardConfig | None = None,
+) -> list[EpisodeBuffer]:
+    """Collect episodes in parallel using multiprocessing."""
+    import multiprocessing as mp
+    from src.training.parallel_collect import _worker_collect_episode
+    import dataclasses
+
+    # Get opponent brain names from the envs
+    opp_names = []
+    if opponent_envs:
+        for e in opponent_envs:
+            inner = e
+            while hasattr(inner, 'env') and not hasattr(inner, 'opponent_brain'):
+                inner = inner.env
+            opp_name = getattr(inner, 'opponent_brain', 'Smesh Bot')
+            if isinstance(opp_name, CharacterBrain):
+                opp_name = getattr(opp_name, 'BRAIN_NAME', opp_name.__class__.__name__)
+            opp_names.append(str(opp_name))
+
+    if not opp_names:
+        opp_names = ['Smesh Bot']
+
+    # Serialize model state as numpy (pickle-friendly)
+    model_state = {k: v.cpu().numpy() for k, v in policy.model.state_dict().items()}
+    obs_mean = obs_normalizer._mean.numpy() if obs_normalizer is not None else None
+    obs_std = obs_normalizer._std.numpy() if obs_normalizer is not None else None
+
+    # Serialize reward config as dict
+    rcfg_dict = dataclasses.asdict(reward_config) if reward_config is not None else None
+
+    # Build work items
+    work = []
+    for ep_idx in range(n_episodes):
+        opp = opp_names[ep_idx % len(opp_names)]
+        work.append((opp, ep_idx, model_state, rcfg_dict, obs_mean, obs_std, explore))
+
+    # Collect in parallel
+    with mp.Pool(n_workers) as pool:
+        results = pool.map(_worker_collect_episode, work)
+
+    episodes = []
+    for ep_data in results:
+        if ep_data is not None:
+            buf = EpisodeBuffer()
+            for t in range(len(ep_data['obs'])):
+                buf.push(
+                    ep_data['obs'][t],
+                    ep_data['actions'][t],
+                    ep_data['log_probs'][t],
+                    ep_data['rewards'][t],
+                    ep_data['values'][t],
+                    ep_data['masks'][t],
+                )
+            episodes.append(buf)
 
     return episodes
 
@@ -412,7 +644,7 @@ def train_reinforce(
     advantages = returns_t - baseline
 
     # Recompute log probs from current policy
-    logits = policy.model(obs_t)  # (T, 4)
+    logits = policy.model.forward_batch(obs_t)  # (T, 4)
     probs = torch.sigmoid(logits)
     dist = torch.distributions.Bernoulli(probs)
     log_probs = dist.log_prob(actions_t).sum(dim=-1)  # (T,)
@@ -432,6 +664,7 @@ def train_reinforce(
     }
 
 
+# ctx:annotate train_a2c
 def train_a2c(
     policy_wrapper: PolicyWrapper,
     model: PolicyValueModel,
@@ -443,6 +676,12 @@ def train_a2c(
     entropy_coef: float = 0.01,
     clip_grad: float = 1.0,
     device: str = "cpu",
+    bc_weight: float = 0.0,
+    bc_dataset: DataLoader | None = None,
+    bc_obs_mean: np.ndarray | None = None,
+    bc_obs_std: np.ndarray | None = None,
+    _frame_stack_k: int = 0,
+    selective_bc: bool = False,
 ) -> dict[str, float]:
     """Actor-Critic update with GAE advantages.
 
@@ -461,12 +700,15 @@ def train_a2c(
     all_returns = []
     all_actions = []
     all_masks = []
+    ep_lengths = []  # track episode boundaries for GRU hidden reset
 
     for ep in episodes:
         if len(ep) == 0:
             continue
         returns = ep.compute_returns(gamma=gamma)
-        for t in range(len(ep)):
+        ep_len = len(ep)
+        ep_lengths.append(ep_len)
+        for t in range(ep_len):
             all_obs.append(ep.obs[t])
             all_returns.append(returns[t].item())
             all_actions.append(ep.actions[t])
@@ -483,9 +725,15 @@ def train_a2c(
     actions_t = torch.from_numpy(np.array(all_actions)).float().to(device)  # (T, 4)
     returns_t = torch.tensor(all_returns, dtype=torch.float32, device=device)  # (T,)
 
-    # Forward pass
-    logits = model.policy(obs_t)  # (T, 4)
-    value = model.value_head(obs_t) if model.value_head is not None else torch.zeros(total_steps, device=device)
+    # Forward pass (episode-aware for GRU mode)
+    is_gru = hasattr(model.policy, 'encoder') and getattr(model.policy.encoder, 'mode', 'mlp') == 'gru'
+    logits, latents = model.policy.forward_batch_with_latents(obs_t, episode_lengths=ep_lengths)  # (T, 4), (T, latent)
+
+    # Value computation: use latents for ValueHeadLatent, raw obs for ValueHead
+    if isinstance(model.value_head, ValueHeadLatent):
+        value = model.value_head(latents.detach())  # (T,)
+    else:
+        value = model.value_head(obs_t) if model.value_head is not None else torch.zeros(total_steps, device=device)
 
     # Bernoulli log probs
     probs = torch.sigmoid(logits)
@@ -503,18 +751,101 @@ def train_a2c(
     value_loss = F.mse_loss(value, returns_t)
     total_loss = policy_loss + value_coef * value_loss - entropy_coef * entropy
 
+    # BC regularization: imitate expert actions to prevent catastrophic forgetting
+    # For GRU mode, uses full sequences so the GRU develops temporal representations
+    # Selective BC: down-weight edge-guard frames where expert data is unreliable
+    bc_loss_val = 0.0
+    if bc_weight > 0.0 and bc_dataset is not None:
+        # Sample a mini-batch from the expert dataset
+        bc_batch = next(iter(bc_dataset))
+        bc_obs_seq = bc_batch["obs_seq"]  # (B, T, obs_dim) - raw base obs (53-dim)
+        bc_actions = bc_batch["actions"]  # (B, T, action_dim)
+        bc_target = bc_actions[:, :, :4]  # (B, T, 4) player 0's 4 buttons
+
+        # Apply frame stacking if needed
+        if is_gru and _frame_stack_k > 0:
+            from src.wrappers.frame_stack import FrameStackBuffer
+            _fsb = FrameStackBuffer(k=_frame_stack_k, obs_dim=bc_obs_seq.shape[-1])
+            B_bc, T_bc, D_bc = bc_obs_seq.shape
+            stacked_dim = _frame_stack_k * D_bc
+            bc_stacked = torch.zeros(B_bc, T_bc, stacked_dim)
+            for i in range(B_bc):
+                bc_stacked[i] = torch.from_numpy(_fsb.process_sequence(bc_obs_seq[i].numpy()))
+            bc_obs_seq_for_model = bc_stacked
+        else:
+            bc_obs_seq_for_model = bc_obs_seq
+
+        # Normalize with BC stats (or skip if trained without normalization)
+        if bc_obs_mean is not None:
+            _mean = torch.from_numpy(bc_obs_mean).float().to(device)
+            _std = torch.from_numpy(bc_obs_std).float().to(device)
+            if _frame_stack_k > 0 and _mean.shape[0] != bc_obs_seq_for_model.shape[-1]:
+                _mean = _mean.repeat(_frame_stack_k)
+                _std = _std.repeat(_frame_stack_k)
+            bc_obs_norm = (bc_obs_seq_for_model - _mean.unsqueeze(0)) / (_std.unsqueeze(0) + 1e-8)
+        else:
+            bc_obs_norm = bc_obs_seq_for_model.to(device)
+
+        # For GRU: process full sequences so hidden state builds up properly
+        if is_gru:
+            B, T_bc, _ = bc_obs_norm.shape
+            # Treat each sequence as its own episode (episode_length = T_bc)
+            bc_ep_lengths = [T_bc] * B
+            bc_logits, _ = model.policy.forward_batch_with_latents(
+                bc_obs_norm.reshape(B * T_bc, -1).to(device),
+                episode_lengths=bc_ep_lengths,
+            )  # (B*T_bc, 4)
+            bc_target_flat = bc_target.reshape(-1, 4).to(device)
+        else:
+            # MLP: just use first timestep
+            bc_logits = model.policy.forward_batch(bc_obs_norm[:, 0, :].to(device))  # (B, 4)
+            bc_target_flat = bc_target[:, 0, :].to(device)  # (B, 4)
+
+        bc_per_sample = F.binary_cross_entropy_with_logits(
+            bc_logits, bc_target_flat.float(), reduction='none'
+        ).mean(dim=-1)  # (B,) or (B*T_bc,)
+
+        # Selective weighting: down-weight edge-guard frames
+        # Raw (unnormalized) obs is needed for state detection
+        if selective_bc:
+            bc_raw = bc_obs_seq[:, 0, :].numpy() if not is_gru else bc_obs_seq.reshape(-1, bc_obs_seq.shape[-1]).numpy()
+            bc_weights = np.ones(bc_raw.shape[0], dtype=np.float32)
+
+            # Detect edge-guard frames: opp offstage + high dmg
+            if bc_raw.shape[1] >= 24:
+                opp_x = np.abs(bc_raw[:, 12])
+                opp_y = bc_raw[:, 13]
+                opp_dmg = bc_raw[:, 16]
+                opp_offstage = (opp_x > 340) | (opp_y > 200)
+                opp_high_dmg = opp_dmg > 80
+                # Edge-guard: opponent offstage at high damage -- expert
+                # stays at center here instead of edge-guarding.
+                # Reduce BC weight so A2C reward can learn edge-guarding.
+                eg_mask = opp_offstage & opp_high_dmg
+                bc_weights[eg_mask] = 0.1  # 10x reduction during edge-guard
+
+            bc_weights_t = torch.from_numpy(bc_weights).float().to(device)
+            bc_loss = (bc_per_sample * bc_weights_t).mean()
+        else:
+            bc_loss = bc_per_sample.mean()
+        total_loss = total_loss + bc_weight * bc_loss
+        bc_loss_val = bc_loss.item()
+
     optimizer.zero_grad()
     total_loss.backward()
     torch.nn.utils.clip_grad_norm_(model.parameters(), clip_grad)
     optimizer.step()
 
-    return {
+    result = {
         "policy_loss": policy_loss.item(),
         "value_loss": value_loss.item(),
         "entropy": entropy.item(),
         "total_reward": total_reward,
         "total_steps": total_steps,
     }
+    if bc_loss_val > 0:
+        result["bc_loss"] = bc_loss_val
+    return result
 
 
 def evaluate_winrate(
@@ -559,6 +890,8 @@ def evaluate_winrate(
                 norm_obs = obs
 
             action, _, _ = policy.select_action(norm_obs, explore=False)
+            # Store raw obs for edge-guard bias
+            policy.set_raw_obs(obs)
             obs, reward, terminated, truncated, info = env.step(action.astype(np.int8))
             total_frames += 1
             done = terminated or truncated
@@ -632,6 +965,14 @@ def train_online(
     residual: bool = False,
     residual_alpha: float = 1.0,
     self_play: bool = False,
+    n_workers: int = 1,
+    bc_reg_weight: float = 0.0,
+    bc_reg_data: str | None = None,
+    selective_bc: bool = False,
+    edge_guard_bias: bool = False,
+    random_start: bool = False,
+    context_frames: int = 0,
+    frame_stack: int = 0,
 ):
     """Online RL fine-tuning loop with BC initialization."""
     import gymnasium as gym
@@ -650,7 +991,7 @@ def train_online(
     # Create one env per opponent for round-robin collection
     train_envs = []
     for opp_name, opp_spec in opp_brains:
-        env = _make_env_for_opponent(opp_spec, dense_reward=dense_reward, fighting_features=fighting_features, reward_config=reward_config)
+        env = _make_env_for_opponent(opp_spec, dense_reward=dense_reward, fighting_features=fighting_features, reward_config=reward_config, random_start=random_start, frame_stack=frame_stack)
         train_envs.append(env)
     # Primary env for legacy single-opponent calls
     env = train_envs[0]
@@ -658,9 +999,11 @@ def train_online(
     # Create eval envs
     eval_opp_names = eval_opponents if eval_opponents else opp_names
     eval_brains = _make_opponent_brains(eval_opp_names, qtable_checkpoint)
-    eval_envs = [(name, _make_env_for_opponent(spec, dense_reward=dense_reward, fighting_features=fighting_features, reward_config=reward_config)) for name, spec in eval_brains]
+    eval_envs = [(name, _make_env_for_opponent(spec, dense_reward=dense_reward, fighting_features=fighting_features, reward_config=reward_config, random_start=False, frame_stack=frame_stack)) for name, spec in eval_brains]
 
     obs_dim = 62 if fighting_features else 53  # full mode + 9 fighting features
+    if frame_stack > 0:
+        obs_dim = obs_dim * frame_stack
 
     # Build or load policy
     obs_mean = None
@@ -802,12 +1145,17 @@ def train_online(
 
         # Also load value head if present
         if "value_head_state_dict" in ackpt:
-            value_head = ValueHead(obs_dim=obs_dim, hidden_dim=64).to(device)
+            vh_type = ackpt.get("value_head_type", "obs")
+            if vh_type == "latent":
+                value_head = ValueHeadLatent(latent_dim=latent_dim, hidden_dim=64).to(device)
+            else:
+                value_head = ValueHead(obs_dim=obs_dim, hidden_dim=64).to(device)
             value_head.load_state_dict(ackpt["value_head_state_dict"])
             print(f"Loaded A2C checkpoint with value head")
         else:
-            value_head = ValueHead(obs_dim=obs_dim, hidden_dim=64).to(device) if algorithm == "a2c" else None
-            print(f"Loaded A2C checkpoint (new value head)")
+            value_head = (ValueHeadLatent(latent_dim=latent_dim, hidden_dim=64).to(device) if is_gru_policy
+                         else ValueHead(obs_dim=obs_dim, hidden_dim=64).to(device)) if algorithm == "a2c" else None
+            print(f"Loaded A2C checkpoint (new {'latent' if is_gru_policy else 'obs'} value head)")
 
         print(f"Warm-started from A2C checkpoint: {a2c_checkpoint}")
 
@@ -841,11 +1189,19 @@ def train_online(
     model = model.to(device)
 
     # Add value head for A2C (skip if already loaded from A2C checkpoint)
+    # For GRU encoders, use latent-based value head; for MLP, use raw-obs value head
+    is_gru_policy = hasattr(model, 'encoder') and getattr(model.encoder, 'mode', 'mlp') == 'gru'
+    # Use raw-obs value head by default (latent value head causes instability with GRU)
+    use_latent_value = False  # Can override if needed
     if value_head is None:
         value_head = None
         if algorithm == "a2c":
-            value_head = ValueHead(obs_dim=obs_dim, hidden_dim=64).to(device)
-            print("Added value head for A2C")
+            if use_latent_value:
+                value_head = ValueHeadLatent(latent_dim=latent_dim, hidden_dim=64).to(device)
+                print("Added value head for A2C (latent-based)")
+            else:
+                value_head = ValueHead(obs_dim=obs_dim, hidden_dim=64).to(device)
+                print("Added value head for A2C (raw-obs)")
     else:
         value_head = value_head.to(device)
         print("Using value head from A2C checkpoint")
@@ -899,16 +1255,70 @@ def train_online(
     # Build obs normalizer
     obs_normalizer = None
     if obs_mean is not None and obs_std is not None:
-        obs_normalizer = NormalizeObs.__new__(NormalizeObs)
-        obs_normalizer._mean = torch.from_numpy(obs_mean).float() if isinstance(obs_mean, np.ndarray) else torch.from_numpy(obs_mean).float()
-        obs_normalizer._std = torch.from_numpy(obs_std).float() if isinstance(obs_std, np.ndarray) else torch.from_numpy(obs_std).float()
-        obs_normalizer._count = 1  # frozen
-        obs_normalizer._frozen = True
-        print(f"Using obs normalization from BC checkpoint")
-        # Patch normalize method
-        obs_normalizer.normalize = lambda o: (o - obs_normalizer._mean.numpy()) / (obs_normalizer._std.numpy() + 1e-8)
+        # Check if checkpoint was trained without normalization
+        # We already loaded the JEPA/BC checkpoint earlier as part of model construction
+        # The obs_mean/obs_std come from that checkpoint. Check the saved 'normalize' key.
+        ckpt_no_norm = True  # default: use normalization
+        if jepa_checkpoint:
+            try:
+                _c = torch.load(jepa_checkpoint, map_location='cpu', weights_only=False)
+                ckpt_no_norm = _c.get('normalize', True)
+            except Exception:
+                pass
+        if a2c_checkpoint:
+            try:
+                _c = torch.load(a2c_checkpoint, map_location='cpu', weights_only=False)
+                ckpt_no_norm = _c.get('normalize', True)
+            except Exception:
+                pass
+        if ckpt_no_norm is False:
+            print(f"Skipping obs normalization (checkpoint trained without it)")
+            obs_normalizer = None
+        else:
+            obs_normalizer = NormalizeObs.__new__(NormalizeObs)
+            _mean = torch.from_numpy(obs_mean).float() if isinstance(obs_mean, np.ndarray) else torch.from_numpy(obs_mean).float()
+            _std = torch.from_numpy(obs_std).float() if isinstance(obs_std, np.ndarray) else torch.from_numpy(obs_std).float()
+            # Tile normalization stats if frame stacking changes obs dim
+            if frame_stack > 0 and _mean.shape[0] == 53:
+                _mean = _mean.repeat(frame_stack)
+                _std = _std.repeat(frame_stack)
+            obs_normalizer._mean = _mean
+            obs_normalizer._std = _std
+            obs_normalizer._count = 1  # frozen
+            obs_normalizer._frozen = True
+            print(f"Using obs normalization from BC checkpoint (dim={_mean.shape[0]})")
+            # Patch normalize method
+            obs_normalizer.normalize = lambda o: (o - obs_normalizer._mean.numpy()) / (obs_normalizer._std.numpy() + 1e-8)
 
-    policy_wrapper = PolicyWrapper(model, mode=policy_mode, device=device)
+    policy_wrapper = PolicyWrapper(model, mode=policy_mode, device=device,
+                                      edge_guard_bias=edge_guard_bias,
+                                      context_frames=context_frames)
+
+    # BC regularization dataset
+    bc_dataset_loader = None
+    # IMPORTANT: SmeshTrajectoryDataset normalizes obs internally using its own stats.
+    # If the BC reg dataset has its own normalization, we must NOT double-normalize
+    # with the checkpoint's obs_mean/obs_std. So we check if the BC dataset has normalization
+    # and if so, pass bc_obs_mean=None to train_a2c.
+    bc_obs_mean_arr = None
+    bc_obs_std_arr = None
+    if bc_reg_weight > 0.0 and bc_reg_data is not None:
+        from src.models.dataset import SmeshTrajectoryDataset
+        # For GRU encoders, use sequence-level BC to maintain temporal context
+        bc_seq_len = 32 if is_gru_policy else 1
+        bc_ds = SmeshTrajectoryDataset(
+            bc_reg_data, seq_len=bc_seq_len, stride=bc_seq_len * 2, bc_target="applied_actions", bc_player=0,
+        )
+        bc_dataset_loader = DataLoader(bc_ds, batch_size=64, shuffle=True, num_workers=0)
+        # If the BC dataset has internal normalization, the obs are already normalized.
+        # Don't apply additional normalization in train_a2c.
+        if bc_ds.obs_mean is not None:
+            print(f"BC regularization: dataset has internal normalization, skipping double-norm")
+        else:
+            # No internal normalization — use checkpoint stats
+            bc_obs_mean_arr = obs_mean.copy() if obs_mean is not None else None
+            bc_obs_std_arr = obs_std.copy() if obs_std is not None else None
+        print(f"BC regularization: weight={bc_reg_weight}, data={bc_reg_data} ({len(bc_ds)} samples, seq_len={bc_seq_len})")
 
     # Curriculum is superseded by multi-opponent mode but still supported
     # when a single opponent is used
@@ -975,7 +1385,8 @@ def train_online(
                 self_play_env.close()
             self_play_env = _make_env_for_opponent(
                 self_play_brain, dense_reward=dense_reward,
-                fighting_features=fighting_features, reward_config=reward_config
+                fighting_features=fighting_features, reward_config=reward_config,
+                random_start=random_start, frame_stack=frame_stack
             )
             # Add self-play env to training rotation if not already
             sp_name = "Self-Play"
@@ -991,8 +1402,8 @@ def train_online(
             current_opponent = opponent
             curriculum_switched = True
             train_envs[0].close()
-            train_envs[0] = _make_env_for_opponent(current_opponent, dense_reward=dense_reward, fighting_features=fighting_features, reward_config=reward_config)
-            eval_envs = [(current_opponent, _make_env_for_opponent(current_opponent, dense_reward=dense_reward, fighting_features=fighting_features, reward_config=reward_config))]
+            train_envs[0] = _make_env_for_opponent(current_opponent, dense_reward=dense_reward, fighting_features=fighting_features, reward_config=reward_config, random_start=random_start, frame_stack=frame_stack)
+            eval_envs = [(current_opponent, _make_env_for_opponent(current_opponent, dense_reward=dense_reward, fighting_features=fighting_features, reward_config=reward_config, random_start=False, frame_stack=frame_stack))]
             print(f"\n  *** Curriculum switch at iter {it}: {old_opp!r} -> {current_opponent!r} ***")
 
         # Collect episodes (round-robin across opponents)
@@ -1009,6 +1420,8 @@ def train_online(
             explore=True,
             gamma=gamma,
             opponent_envs=train_envs if len(train_envs) > 1 else None,
+            n_workers=n_workers,
+            reward_config=reward_config,
         )
 
         # Update policy
@@ -1018,6 +1431,10 @@ def train_online(
             stats = train_a2c(
                 policy_wrapper, model_with_value, optimizer, episodes,
                 gamma=gamma, lam=lam, value_coef=value_coef, entropy_coef=entropy_coef,
+                bc_weight=bc_reg_weight, bc_dataset=bc_dataset_loader,
+                bc_obs_mean=bc_obs_mean_arr, bc_obs_std=bc_obs_std_arr,
+                selective_bc=selective_bc,
+                _frame_stack_k=frame_stack,
             )
 
         collect_time = time.time() - it_start
@@ -1041,31 +1458,29 @@ def train_online(
                 best_win_rate = win_rate
                 improved = " *best*"
 
-                # Save checkpoint
-                ckpt_data = {
-                    "model_state_dict": model.state_dict(),
-                    "obs_dim": obs_dim,
-                    "hidden_dim": hidden_dim,
-                    "latent_dim": latent_dim,
-                    "mode": policy_mode,
-                    "iteration": it,
-                    "win_rate": win_rate,
-                    "algorithm": algorithm,
-                    "opponent": ",".join(opp_names),
-                    "jepa_checkpoint": jepa_checkpoint,
-                    "unfreeze_encoder": unfreeze_encoder,
-                    "encoder_lr": encoder_lr,
-                    "residual": residual,
-                }
-                if obs_mean is not None:
-                    ckpt_data["obs_mean"] = obs_mean
-                    ckpt_data["obs_std"] = obs_std
-                if value_head is not None:
-                    ckpt_data["value_head_state_dict"] = value_head.state_dict()
-                if residual and hasattr(model, 'residual_head') and model.residual_head is not None:
-                    ckpt_data["residual_head_state_dict"] = model.residual_head.state_dict()
+            # Save per-iteration checkpoint for analysis
+            iter_ckpt = {
+                "model_state_dict": model.state_dict(),
+                "obs_dim": obs_dim,
+                "hidden_dim": hidden_dim,
+                "latent_dim": latent_dim,
+                "mode": policy_mode,
+                "iteration": it,
+                "win_rate": win_rate,
+                "algorithm": algorithm,
+                "opponent": ",".join(opp_names),
+            }
+            if obs_mean is not None:
+                iter_ckpt["obs_mean"] = obs_mean
+                iter_ckpt["obs_std"] = obs_std
+            if value_head is not None:
+                iter_ckpt["value_head_state_dict"] = value_head.state_dict()
+                iter_ckpt["value_head_type"] = "latent" if is_gru_policy else "obs"
+            torch.save(iter_ckpt, output_dir / f"iter_{it:03d}.pt")
 
-                torch.save(ckpt_data, output_dir / "best.pt")
+            if win_rate > best_win_rate - 0.001 and win_rate >= best_win_rate:
+                # Also save as best.pt
+                torch.save(iter_ckpt, output_dir / "best.pt")
 
             elapsed = time.time() - t_start
             per_opp_str = ""
@@ -1123,6 +1538,7 @@ def train_online(
         ckpt_data["obs_std"] = obs_std
     if value_head is not None:
         ckpt_data["value_head_state_dict"] = value_head.state_dict()
+        ckpt_data["value_head_type"] = "latent" if is_gru_policy else "obs"
     if residual and hasattr(model, 'residual_head') and model.residual_head is not None:
         ckpt_data["residual_head_state_dict"] = model.residual_head.state_dict()
     torch.save(ckpt_data, output_dir / "final.pt")
@@ -1218,6 +1634,38 @@ def main():
                         help="Per-frame penalty when agent is off-stage (|x|>340 or y>200, default 0.0)")
     parser.add_argument("--aerial-attack", type=float, default=0.0,
                         help="Reward for attacking while airborne (aerial pressure, default 0.0)")
+    parser.add_argument("--edge-guard", type=float, default=0.0,
+                        help="Reward for on-stage attacking when opponent offstage at >100%% damage (default 0.0)")
+    parser.add_argument("--offstage-chase-penalty", type=float, default=0.0,
+                        help="Per-frame penalty when BOTH agent and opponent are offstage (default 0.0)")
+    parser.add_argument("--recovery-success", type=float, default=0.0,
+                        help="Bonus for landing on stage after being offstage (default 0.0)")
+    parser.add_argument("--offstage-urgency", type=float, default=0.0,
+                        help="Growing per-frame penalty while offstage (default 0.0)")
+    parser.add_argument("--recovery-path", type=float, default=0.0,
+                        help="Reward for moving toward stage center while offstage (default 0.0)")
+    parser.add_argument("--landing-precision", type=float, default=0.0,
+                        help="Bonus for landing precisely on platform (default 0.0)")
+    parser.add_argument("--flight-control", type=float, default=0.0,
+                        help="Reward for controlled aerial movement (default 0.0)")
+    parser.add_argument("--random-start", action="store_true",
+                        help="Randomize starting positions and damage each episode")
+    parser.add_argument("--random-start-prob", type=float, default=1.0,
+                        help="Probability of applying random start each reset (0-1, default 1.0)")
+    parser.add_argument("--context-frames", type=int, default=0,
+                        help="Reset GRU hidden state every N frames during training+inference (0=inf, match seq_len for best results)")
+    parser.add_argument("--frame-stack", type=int, default=0,
+                        help="Stack last K observations for temporal context (0=no stacking, 4 or 8 typical)")
+    parser.add_argument("--edge-guard-bias", action="store_true",
+                        help="Apply inference-time edge-guard bias: when opponent offstage+high dmg, force approach+attack toward edge")
+    parser.add_argument("--n-workers", type=int, default=1,
+                        help="Number of parallel workers for episode collection (1=sequential)")
+    parser.add_argument("--bc-reg-weight", type=float, default=0.0,
+                        help="Weight for BC regularization loss during A2C (0=off, try 0.5-2.0)")
+    parser.add_argument("--bc-reg-data", type=str, default=None,
+                        help="Path to HDF5 expert data for BC regularization during A2C")
+    parser.add_argument("--selective-bc", action="store_true",
+                        help="Down-weight BC regularization during edge-guard frames (opp offstage+high dmg) to let A2C learn edge-guarding")
     args = parser.parse_args()
 
     train_online(
@@ -1266,7 +1714,22 @@ def main():
             attack_scale=args.attack_reward,
             offstage_penalty=args.offstage_penalty,
             aerial_attack_scale=args.aerial_attack,
-        ) if any([args.time_penalty, args.urgency, args.no_damage_penalty, args.proximity, args.attack_reward, args.offstage_penalty, args.aerial_attack]) else None,
+            edge_guard_scale=args.edge_guard,
+            offstage_chase_penalty=args.offstage_chase_penalty,
+            recovery_success_reward=args.recovery_success,
+            offstage_urgency_scale=args.offstage_urgency,
+            recovery_path_reward=args.recovery_path,
+            landing_precision_reward=args.landing_precision,
+            flight_control_reward=args.flight_control,
+        ) if any([args.time_penalty, args.urgency, args.no_damage_penalty, args.proximity, args.attack_reward, args.offstage_penalty, args.aerial_attack, args.edge_guard, args.offstage_chase_penalty, args.recovery_success, args.offstage_urgency, args.recovery_path, args.landing_precision, args.flight_control]) else None,
+        n_workers=args.n_workers,
+        bc_reg_weight=args.bc_reg_weight,
+        bc_reg_data=args.bc_reg_data,
+        selective_bc=args.selective_bc,
+        edge_guard_bias=args.edge_guard_bias,
+        random_start=args.random_start,
+        context_frames=args.context_frames,
+        frame_stack=args.frame_stack,
     )
 
 

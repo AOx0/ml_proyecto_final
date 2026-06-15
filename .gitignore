@@ -10,3 +10,16 @@ data/*.h5
 __pycache__/
 *.pyc
 .venv/
+
+# Vendor artifacts
+vendor/smeshlite/mlruns/
+vendor/smeshlite/mlartifacts/
+vendor/smeshlite/mlflow.db
+vendor/smeshlite/*.ipynb
+vendor/smeshlite/tests/
+
+# Replay recordings
+replays/
+
+# Project files
+"Aprendizaje Máquina II - Proyecto Final.md"

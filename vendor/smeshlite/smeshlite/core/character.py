@@ -257,6 +257,7 @@ class Character:
     # Main updates — called once per tick by Match
     # ------------------------------------------------------------------
 
+# ctx:annotate physics_step
     def physics_step(self, gravity_scale: float = 1.0) -> None:
         """Apply gravity, friction, and integrate position."""
         if self.action in (Action.DEAD, Action.RESPAWN):

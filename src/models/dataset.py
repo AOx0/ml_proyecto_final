@@ -4,6 +4,11 @@ SmeshTrajectoryDataset -- loads trajectory data from HDF5 for JEPA training.
 Normalizes observations using stats stored in the HDF5 file (from
 TrajectoryRecorder). Splits data into contiguous sequences respecting
 episode boundaries (for recurrent GRU encoder).
+
+Supports diversity weighting: down-weights low-entropy (boring) segments
+where the expert does the same thing repeatedly (e.g., long approach
+sequences with no attack). This prevents the agent from learning
+"just walk toward opponent" as its dominant behavior.
 """
 from __future__ import annotations
 
@@ -26,17 +31,13 @@ class SmeshTrajectoryDataset(Dataset):
     Load trajectory data from HDF5, yielding fixed-length sequences.
 
     Each sample is a dict with:
-        obs_seq:    (seq_len, obs_dim) float32  -- normalized obs
-        actions:    (seq_len, action_dim) float32
-        next_obs:   (seq_len, obs_dim) float32  -- normalized next obs
-        rewards:    (seq_len,) float32
-        terminated: (seq_len,) bool
-
-    Observations are normalized using the mean/std stored in the HDF5
-    file (computed by TrajectoryRecorder on close()).
-
-    Sequences respect episode boundaries -- no sample spans across
-    episodes. Short episodes are skipped if shorter than seq_len.
+        obs_seq:        (seq_len, obs_dim) float32  -- normalized obs
+        actions:        (seq_len, action_dim) float32
+        next_obs:       (seq_len, obs_dim) float32  -- normalized next obs
+        rewards:        (seq_len,) float32
+        terminated:     (seq_len,) bool
+        bc_actions:     (seq_len, 4) float32 -- per-player BC target
+        sample_weight:  float32 -- diversity weight (if diversity_weight=True)
     """
 
     def __init__(
@@ -47,6 +48,9 @@ class SmeshTrajectoryDataset(Dataset):
         action_dim: int = 8,  # 2 players * 4 buttons (multi mode)
         bc_target: str = "actions",  # "actions" or "applied_actions"
         bc_player: int = 0,  # which player's actions to use as BC target (0 or 1)
+        diversity_weight: bool = False,  # weight samples by action entropy
+        diversity_window: int = 32,  # window for entropy computation
+        diversity_floor: float = 0.2,  # minimum weight (avoid zeroing boring data)
     ) -> None:
         if h5py is None:
             raise ImportError("SmeshTrajectoryDataset requires h5py")
@@ -57,6 +61,9 @@ class SmeshTrajectoryDataset(Dataset):
         self.action_dim = action_dim
         self.bc_target = bc_target
         self.bc_player = bc_player
+        self.diversity_weight = diversity_weight
+        self.diversity_window = diversity_window
+        self.diversity_floor = diversity_floor
 
         with h5py.File(self.path, "r") as f:
             # Load and normalize obs
@@ -106,14 +113,49 @@ class SmeshTrajectoryDataset(Dataset):
             else:
                 ep_lens = np.array([len(self.obs)], dtype=np.int64)
 
-            # Build index: (episode_idx, start_within_episode)
+            # Build index: (start, end) in the flat arrays
             self._indices: list[tuple[int, int]] = []
             offset = 0
             for ep_idx, ep_len in enumerate(ep_lens):
-                # Only create windows that fit within this episode
                 for start in range(0, ep_len - seq_len + 1, stride):
                     self._indices.append((offset + start, offset + start + seq_len))
                 offset += ep_len
+
+            # Compute per-sample diversity weights if requested
+            self._sample_weights: np.ndarray | None = None
+            if diversity_weight:
+                self._sample_weights = self._compute_diversity_weights(
+                    diversity_window, diversity_floor
+                )
+
+    def _compute_diversity_weights(
+        self, window: int, floor: float
+    ) -> np.ndarray:
+        """Compute per-sample diversity weights based on action entropy.
+
+        For each sequence, compute the fraction of unique action tuples
+        relative to sequence length. High-entropy segments (diverse
+        actions, lots of fighting) get weight near 1.0. Low-entropy
+        segments (repetitive approach, idle) get weight near `floor`.
+
+        This combats the "agent learns to stay still" problem:
+        SmeshBot BC data has ~68% approach-only frames with the same
+        action (move toward opponent, no attack). Diversity weighting
+        shifts gradient focus toward the 30% of data where the expert
+        actually fights (approach+attack, charge+release, combos).
+        """
+        bc_actions = self.actions[:, self._bc_slice]  # (N, 4)
+        weights = np.ones(len(self._indices), dtype=np.float32)
+
+        for i, (start, end) in enumerate(self._indices):
+            segment = bc_actions[start:end]
+            unique = len(np.unique(segment, axis=0))
+            # Normalized diversity: 0 = all same action, 1 = all different
+            diversity = unique / len(segment)
+            # Weight: high diversity = high weight, low diversity = floor
+            weights[i] = floor + (1.0 - floor) * diversity
+
+        return weights
 
     @property
     def obs_mean(self) -> np.ndarray | None:
@@ -130,19 +172,22 @@ class SmeshTrajectoryDataset(Dataset):
     @property
     def bc_action_dim(self) -> int:
         """Number of action buttons for the BC target player."""
-        return 4  # always 4 buttons per player
+        return 4
 
     def __len__(self) -> int:
         return len(self._indices)
 
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
         start, end = self._indices[idx]
-        bc_actions = self.actions[start:end, self._bc_slice]  # (T, 4) per-player
-        return {
+        bc_actions = self.actions[start:end, self._bc_slice]  # (T, 4)
+        result = {
             "obs_seq": torch.from_numpy(self.obs[start:end]),
             "next_obs": torch.from_numpy(self.next_obs[start:end]),
             "actions": torch.from_numpy(self.actions[start:end]),
-            "bc_actions": torch.from_numpy(bc_actions),  # (T, 4) BC target
+            "bc_actions": torch.from_numpy(bc_actions),
             "rewards": torch.from_numpy(self.rewards[start:end]),
             "terminated": torch.from_numpy(self.terminated[start:end]),
         }
+        if self._sample_weights is not None:
+            result["sample_weight"] = torch.tensor(self._sample_weights[idx])
+        return result

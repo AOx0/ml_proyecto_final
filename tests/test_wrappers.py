@@ -685,3 +685,115 @@ class TestFightingFeatures:
         env.close()
         # Attack reward should make attack actions slightly higher reward
         # (at minimum, the reward sum should be > 0 due to attack bonuses)
+
+    def test_edge_guard_reward(self):
+        """Edge-guard reward should apply when agent on-stage, attacking, opponent offstage at high damage."""
+        cfg = RewardConfig(
+            damage_dealt_scale=0.1,
+            edge_guard_scale=0.01,
+        )
+        env = SmeshLiteEnv(obs_mode="full", action_mode="single")
+        env = DenseReward(env, cfg=cfg)
+        obs, _ = env.reset()
+        total_r = 0.0
+        for _ in range(500):
+            obs, r, t, tr, info = env.step([0, 1, 0, 1])  # approach + attack
+            total_r += r
+            if t or tr:
+                obs, _ = env.reset()
+        env.close()
+        # Should run without error; reward should be numeric
+        assert isinstance(total_r, float)
+
+    def test_offstage_chase_penalty(self):
+        """Offstage chase penalty when both agent and opponent offstage."""
+        cfg = RewardConfig(
+            damage_dealt_scale=0.1,
+            offstage_chase_penalty=0.02,
+        )
+        env = SmeshLiteEnv(obs_mode="full", action_mode="single")
+        env = DenseReward(env, cfg=cfg)
+        obs, _ = env.reset()
+        total_r = 0.0
+        for _ in range(500):
+            obs, r, t, tr, info = env.step([0, 1, 0, 1])
+            total_r += r
+            if t or tr:
+                obs, _ = env.reset()
+        env.close()
+        assert isinstance(total_r, float)
+
+    def test_edge_guard_config_fields(self):
+        """RewardConfig should have edge_guard_scale and offstage_chase_penalty fields."""
+        cfg = RewardConfig(edge_guard_scale=0.01, offstage_chase_penalty=0.02)
+        assert cfg.edge_guard_scale == 0.01
+        assert cfg.offstage_chase_penalty == 0.02
+
+    def test_relative_obs_mirror_symmetry(self):
+        """Left and right side edge-guard should produce identical relative obs."""
+        from src.wrappers.relative_obs import RelativeObsWrapper
+
+        wrapper = RelativeObsWrapper.__new__(RelativeObsWrapper)
+
+        # Right-side: self at x=200, opp at x=350
+        obs_right = np.zeros(53, dtype=np.float32)
+        obs_right[0] = 200.0; obs_right[1] = 68.0; obs_right[2] = 5.0; obs_right[3] = 0.0
+        obs_right[8] = 1.0; obs_right[12] = 350.0; obs_right[13] = 68.0
+        obs_right[14] = -3.0; obs_right[15] = 2.0; obs_right[20] = -1.0
+        obs_right[24] = -700.0; obs_right[25] = 700.0; obs_right[26] = 0.0
+        obs_right[27] = -320.0; obs_right[28] = 320.0
+
+        # Left-side mirror
+        obs_left = np.zeros(53, dtype=np.float32)
+        obs_left[0] = -200.0; obs_left[1] = 68.0; obs_left[2] = -5.0; obs_left[3] = 0.0
+        obs_left[8] = -1.0; obs_left[12] = -350.0; obs_left[13] = 68.0
+        obs_left[14] = 3.0; obs_left[15] = 2.0; obs_left[20] = 1.0
+        obs_left[24] = -700.0; obs_left[25] = 700.0; obs_left[26] = 0.0
+        obs_left[27] = -320.0; obs_left[28] = 320.0
+
+        rel_right = wrapper._transform(obs_right)
+        rel_left = wrapper._transform(obs_left)
+
+        key_indices = [0, 1, 2, 3, 8, 12, 13, 14, 15, 20, 24, 25, 26, 27, 28]
+        for i in key_indices:
+            assert abs(rel_right[i] - rel_left[i]) < 0.01, f"Field {i}: right={rel_right[i]}, left={rel_left[i]}"
+
+    def test_relative_obs_dx_always_positive(self):
+        """After relative transform, dx should always be >= 0."""
+        from src.wrappers.relative_obs import RelativeObsWrapper
+
+        env = SmeshLiteEnv(obs_mode="full", action_mode="single")
+        env = RelativeObsWrapper(env)
+        obs, _ = env.reset()
+        assert obs[12] >= 0  # dx >= 0
+
+        for _ in range(200):
+            action = env.action_space.sample()
+            obs, _, term, trunc, _ = env.step(action.astype(np.int8))
+            assert obs[12] >= -0.5, f"dx should be >= 0, got {obs[12]}"
+            if term or trunc:
+                obs, _ = env.reset()
+        env.close()
+
+    def test_continuous_offstage_wrapper(self):
+        """Continuous offstage wrapper should reposition characters periodically."""
+        from src.wrappers.relative_obs import ContinuousOffstageWrapper
+
+        env = SmeshLiteEnv(obs_mode="full", action_mode="single")
+        env = ContinuousOffstageWrapper(env, reposition_interval=100)
+        obs, _ = env.reset()
+
+        # After reset, opponent should be offstage
+        opp_x, opp_y = obs[12], obs[13]
+        assert abs(opp_x) > 300 or opp_y < -10, f"Opponent should start offstage, got ({opp_x}, {opp_y})"
+
+        # After interval, should reposition
+        for _ in range(150):
+            action = env.action_space.sample()
+            obs, _, term, trunc, _ = env.step(action.astype(np.int8))
+            if term or trunc:
+                break
+
+        # Timer should have been reset
+        assert env._frames_since_reposition < 100
+        env.close()

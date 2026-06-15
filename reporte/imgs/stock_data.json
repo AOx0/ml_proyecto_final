@@ -1,0 +1,356 @@
+{
+  "Smesh Bot": {
+    "Random": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 3.0,
+      "stock_3": 50,
+      "stock_2": 0,
+      "stock_1": 0
+    },
+    "Chaser": {
+      "wins": 49,
+      "losses": 1,
+      "draws": 0,
+      "win_rate": 98.0,
+      "avg_stocks_remaining": 2.55,
+      "stock_3": 29,
+      "stock_2": 18,
+      "stock_1": 2
+    },
+    "QT-RR": {
+      "wins": 1,
+      "losses": 49,
+      "draws": 0,
+      "win_rate": 2.0,
+      "avg_stocks_remaining": 1.0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 1
+    },
+    "QT-Smesh": {
+      "wins": 0,
+      "losses": 50,
+      "draws": 0,
+      "win_rate": 0.0,
+      "avg_stocks_remaining": 0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 0
+    }
+  },
+  "QTable-RR": {
+    "Random": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 2.82,
+      "stock_3": 42,
+      "stock_2": 7,
+      "stock_1": 1
+    },
+    "Chaser": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 3.0,
+      "stock_3": 50,
+      "stock_2": 0,
+      "stock_1": 0
+    },
+    "Smesh": {
+      "wins": 49,
+      "losses": 1,
+      "draws": 0,
+      "win_rate": 98.0,
+      "avg_stocks_remaining": 2.65,
+      "stock_3": 35,
+      "stock_2": 11,
+      "stock_1": 3
+    },
+    "QT-RR": {
+      "wins": 0,
+      "losses": 50,
+      "draws": 0,
+      "win_rate": 0.0,
+      "avg_stocks_remaining": 0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 0
+    },
+    "QT-Smesh": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 1.54,
+      "stock_3": 3,
+      "stock_2": 21,
+      "stock_1": 26
+    }
+  },
+  "Direct BC": {
+    "Random": {
+      "wins": 1,
+      "losses": 49,
+      "draws": 0,
+      "win_rate": 2.0,
+      "avg_stocks_remaining": 1.0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 1
+    },
+    "Chaser": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 2.0,
+      "stock_3": 0,
+      "stock_2": 50,
+      "stock_1": 0
+    },
+    "Smesh": {
+      "wins": 3,
+      "losses": 47,
+      "draws": 0,
+      "win_rate": 6.0,
+      "avg_stocks_remaining": 3.0,
+      "stock_3": 3,
+      "stock_2": 0,
+      "stock_1": 0
+    },
+    "QT-RR": {
+      "wins": 0,
+      "losses": 50,
+      "draws": 0,
+      "win_rate": 0.0,
+      "avg_stocks_remaining": 0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 0
+    },
+    "QT-Smesh": {
+      "wins": 0,
+      "losses": 50,
+      "draws": 0,
+      "win_rate": 0.0,
+      "avg_stocks_remaining": 0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 0
+    }
+  },
+  "A2C aerial": {
+    "Random": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 2.98,
+      "stock_3": 49,
+      "stock_2": 1,
+      "stock_1": 0
+    },
+    "Chaser": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 3.0,
+      "stock_3": 50,
+      "stock_2": 0,
+      "stock_1": 0
+    },
+    "Smesh": {
+      "wins": 48,
+      "losses": 2,
+      "draws": 0,
+      "win_rate": 96.0,
+      "avg_stocks_remaining": 2.21,
+      "stock_3": 15,
+      "stock_2": 28,
+      "stock_1": 5
+    },
+    "QT-RR": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 1.0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 50
+    },
+    "QT-Smesh": {
+      "wins": 0,
+      "losses": 50,
+      "draws": 0,
+      "win_rate": 0.0,
+      "avg_stocks_remaining": 0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 0
+    }
+  },
+  "A2C all5": {
+    "Random": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 2.9,
+      "stock_3": 45,
+      "stock_2": 5,
+      "stock_1": 0
+    },
+    "Chaser": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 3.0,
+      "stock_3": 50,
+      "stock_2": 0,
+      "stock_1": 0
+    },
+    "Smesh": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 2.34,
+      "stock_3": 23,
+      "stock_2": 21,
+      "stock_1": 6
+    },
+    "QT-RR": {
+      "wins": 11,
+      "losses": 39,
+      "draws": 0,
+      "win_rate": 22.0,
+      "avg_stocks_remaining": 1.0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 11
+    },
+    "QT-Smesh": {
+      "wins": 3,
+      "losses": 47,
+      "draws": 0,
+      "win_rate": 6.0,
+      "avg_stocks_remaining": 1.0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 3
+    }
+  },
+  "A2C + BC_reg": {
+    "Random": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 2.92,
+      "stock_3": 46,
+      "stock_2": 4,
+      "stock_1": 0
+    },
+    "Chaser": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 3.0,
+      "stock_3": 50,
+      "stock_2": 0,
+      "stock_1": 0
+    },
+    "Smesh": {
+      "wins": 47,
+      "losses": 3,
+      "draws": 0,
+      "win_rate": 94.0,
+      "avg_stocks_remaining": 2.47,
+      "stock_3": 22,
+      "stock_2": 25,
+      "stock_1": 0
+    },
+    "QT-RR": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 1.0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 50
+    },
+    "QT-Smesh": {
+      "wins": 22,
+      "losses": 28,
+      "draws": 0,
+      "win_rate": 44.0,
+      "avg_stocks_remaining": 1.0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 22
+    }
+  },
+  "Curric+BC_reg": {
+    "Random": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 3.0,
+      "stock_3": 50,
+      "stock_2": 0,
+      "stock_1": 0
+    },
+    "Chaser": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 3.0,
+      "stock_3": 50,
+      "stock_2": 0,
+      "stock_1": 0
+    },
+    "Smesh": {
+      "wins": 45,
+      "losses": 5,
+      "draws": 0,
+      "win_rate": 90.0,
+      "avg_stocks_remaining": 2.6,
+      "stock_3": 27,
+      "stock_2": 18,
+      "stock_1": 0
+    },
+    "QT-RR": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 1.0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 50
+    },
+    "QT-Smesh": {
+      "wins": 50,
+      "losses": 0,
+      "draws": 0,
+      "win_rate": 100.0,
+      "avg_stocks_remaining": 1.0,
+      "stock_3": 0,
+      "stock_2": 0,
+      "stock_1": 50
+    }
+  }
+}

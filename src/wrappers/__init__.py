@@ -118,6 +118,14 @@ class RewardConfig:
     attack_scale: float = 0.0         # reward for pressing the attack button (encourages aggression)
     offstage_penalty: float = 0.0     # penalty per frame when agent is off-stage (|x|>340 or y>200)
     aerial_attack_scale: float = 0.0   # reward for attacking while in air (aerial pressure)
+    edge_guard_scale: float = 0.0      # reward for being on-stage + attacking when opponent offstage at high damage
+    offstage_chase_penalty: float = 0.0 # penalty when BOTH agent and opponent offstage (should recover, not chase)
+    # --- Recovery-specific rewards ---
+    recovery_success_reward: float = 0.0   # bonus for landing on stage after being off-stage
+    offstage_urgency_scale: float = 0.0    # growing per-frame penalty while off-stage (teaches urgency)
+    recovery_path_reward: float = 0.0      # reward for moving toward stage while off-stage
+    landing_precision_reward: float = 0.0  # bonus for landing on platform (after being airborne)
+    flight_control_reward: float = 0.0     # reward for maintaining altitude while airborne (controlled flight)
 
 
 # ctx:annotate DenseReward
@@ -148,6 +156,8 @@ class DenseReward(gym.Wrapper):
         self._recent_hit_frames = 0  # for combo detection
         self._cumulative_damage_dealt = 0.0  # for no_damage_penalty
         self._episode_frames = 0  # for urgency
+        self._was_offstage = False  # for recovery_success_reward
+        self._offstage_frames = 0   # for offstage_urgency_scale
         return obs, info
 
     def step(self, action):
@@ -278,6 +288,86 @@ class DenseReward(gym.Wrapper):
                 is_attacking = len(p0_action) >= 4 and p0_action[3]
                 if is_airborne and is_attacking:
                     dense_r += self.cfg.aerial_attack_scale
+
+        # Edge-guarding reward: agent on-stage, attacking, while opponent
+        # is offstage at high damage (>100%). Encourages staying on-stage to
+        # intercept recovery instead of chasing offstage.
+        if self.cfg.edge_guard_scale != 0.0 and obs.shape[0] >= 24:
+            opp_x, opp_y, opp_dmg = obs[12], obs[13], obs[16]
+            p0_x, p0_y = obs[0], obs[1]
+            opp_offstage = abs(opp_x) > 400 or opp_y > 150 or opp_y < -200
+            p0_onstage = abs(p0_x) <= 340 and p0_y <= 200
+            if opp_offstage and opp_dmg > 100.0 and p0_onstage:
+                applied = info.get("applied_actions", None)
+                if applied is not None and len(applied) > 0:
+                    is_attacking = len(applied[0]) >= 4 and applied[0][3]
+                    if is_attacking:
+                        dense_r += self.cfg.edge_guard_scale
+
+        # Offstage chase penalty: penalize agent for being offstage when
+        # opponent is also offstage. The agent should recover to stage
+        # to edge-guard, not chase the opponent offstage.
+        if self.cfg.offstage_chase_penalty != 0.0 and obs.shape[0] >= 24:
+            opp_x, opp_y = obs[12], obs[13]
+            p0_x, p0_y = obs[0], obs[1]
+            opp_offstage = abs(opp_x) > 400 or opp_y > 150 or opp_y < -200
+            p0_offstage = abs(p0_x) > 400 or p0_y > 150 or p0_y < -200
+            if opp_offstage and p0_offstage:
+                dense_r -= self.cfg.offstage_chase_penalty
+
+        # --- Recovery-specific rewards ---
+        # Track off-stage state
+        is_offstage = False
+        if obs.shape[0] >= 2:
+            p0_x, p0_y = obs[0], obs[1]
+            is_offstage = abs(p0_x) > 340 or p0_y < -50
+
+        # Off-stage urgency: growing penalty the longer off-stage
+        if self.cfg.offstage_urgency_scale != 0.0 and is_offstage:
+            self._offstage_frames = getattr(self, '_offstage_frames', 0) + 1
+            dense_r -= self.cfg.offstage_urgency_scale * self._offstage_frames
+        elif not is_offstage:
+            self._offstage_frames = 0
+
+        # Recovery path reward: moving toward stage center while off-stage
+        if self.cfg.recovery_path_reward != 0.0 and is_offstage and self._prev_obs is not None:
+            prev_x, prev_y = self._prev_obs[0], self._prev_obs[1]
+            # Moving toward center horizontally
+            prev_dist = abs(prev_x)
+            cur_dist = abs(obs[0])
+            if cur_dist < prev_dist:
+                dense_r += self.cfg.recovery_path_reward
+            # Moving upward when below stage
+            if obs[1] < 0 and obs[1] > prev_y:
+                dense_r += self.cfg.recovery_path_reward
+
+        # Recovery success: transition from off-stage to on-stage
+        if self.cfg.recovery_success_reward != 0.0:
+            was_offstage = getattr(self, '_was_offstage', False)
+            if was_offstage and not is_offstage:
+                dense_r += self.cfg.recovery_success_reward
+            self._was_offstage = is_offstage
+
+        # Landing precision: bonus for landing on platform after being airborne
+        if self.cfg.landing_precision_reward != 0.0 and self._prev_obs is not None:
+            prev_in_air = self._prev_obs[9] > 0.5 if obs.shape[0] >= 10 else False
+            cur_in_air = obs[9] > 0.5 if obs.shape[0] >= 10 else False
+            if prev_in_air and not cur_in_air:
+                # Landed! Bonus for landing on main platform (center)
+                landing_x = obs[0]
+                if abs(landing_x) < 320:
+                    dense_r += self.cfg.landing_precision_reward
+
+        # Flight control: reward for maintaining altitude while airborne
+        # (encourages holding UP for variable gravity)
+        if self.cfg.flight_control_reward != 0.0 and obs.shape[0] >= 10:
+            if obs[9] > 0.5:  # in_air
+                # Being above stage level while airborne shows control
+                if obs[1] > 0:
+                    dense_r += self.cfg.flight_control_reward
+                # Also reward NOT fast-falling (vy not too negative)
+                if obs[3] > -10.0:  # vy > -10 (not in free fall)
+                    dense_r += self.cfg.flight_control_reward * 0.5
 
         # Track cumulative damage dealt for no_damage_penalty
         if self._prev_damage is not None and cur_damage is not None:
@@ -565,3 +655,5 @@ class FightingFeatures(gym.ObservationWrapper):
                            edge_left, edge_right], dtype=np.float32)
 
         return np.concatenate([obs, derived])
+
+from src.wrappers.relative_obs import RelativeObsWrapper, ContinuousOffstageWrapper

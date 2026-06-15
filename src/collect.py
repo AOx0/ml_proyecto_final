@@ -54,34 +54,27 @@ def collect(
     record_applied_actions: bool = True,
     record_action_masks: bool = True,
     record_rewards_per_agent: bool = True,
+    scenario: str | None = None,
+    random_start: bool = False,
 ) -> Path:
     """Run the SmeshLite env and record trajectories to HDF5.
 
     Args:
         output: Path to the output HDF5 file.
         steps: Total number of environment steps to record.
-        opponent: Brain name from the registry (e.g. "Random Bot", "Smesh Bot").
-            In single mode, this brain plays as player 1 while env controls
-            player 0 (random). In multi mode, both players are env-controlled
-            (opponent is ignored).
+        opponent: Brain name from the registry.
         obs_mode: "full" (53-dim) or "minimal" (22-dim).
-        action_mode: "single" (player 0 env-controlled, opponent brain plays
-            player 1) or "multi" (both players env-controlled, random).
-            Use "single" for BC data where the opponent brain produces expert
-            actions worth cloning.
-        expert: Brain name to drive player 0 (e.g. "Smesh Bot"). When set,
-            the expert brain is queried each step for player 0's action, producing
-            demonstrations from player 0's perspective. This is the recommended
-            mode for BC training -- the model learns to clone the expert's
-            behavior from its own observation viewpoint.
-        dense_reward: Whether to wrap with DenseReward for shaped rewards.
-        reward_config: Configuration for DenseReward (if enabled).
-        auto_reset: Whether to auto-reset on episode end (recommended for
-            continuous recording).
+        action_mode: "single" or "multi".
+        expert: Brain name to drive player 0.
+        dense_reward: Whether to wrap with DenseReward.
+        reward_config: Configuration for DenseReward.
+        auto_reset: Whether to auto-reset on episode end.
         buffer_size: TrajectoryRecorder flush buffer size.
-        record_applied_actions: Record the actions actually applied by brains.
+        record_applied_actions: Record the actions actually applied.
         record_action_masks: Record per-button validity masks.
         record_rewards_per_agent: Record per-agent reward breakdown.
+        scenario: Named scenario to start each episode from.
+        random_start: Randomize starting positions and damage each episode.
 
     Returns:
         Path to the written HDF5 file.
@@ -122,6 +115,14 @@ def collect(
     if auto_reset:
         env = AutoReset(env)
 
+    # Add scenario or random-start wrapper
+    if random_start:
+        from src.wrappers.random_start import RandomStartWrapper, RandomStartConfig
+        env = RandomStartWrapper(env, config=RandomStartConfig())
+    elif scenario is not None:
+        # Scenario will be passed via reset options in the collection loop
+        pass
+
     env = TrajectoryRecorder(
         env,
         path=str(output),
@@ -132,7 +133,8 @@ def collect(
     )
 
     # Collection loop
-    obs, info = env.reset()
+    reset_options = {"scenario": scenario} if scenario else None
+    obs, info = env.reset(options=reset_options)
     step = 0
     episode_count = 0
     t_start = time.time()
@@ -164,6 +166,12 @@ def collect(
         # Count episodes (AutoReset handles actual reset)
         if terminated or truncated:
             episode_count += 1
+            # Reset with scenario if specified
+            if scenario is not None:
+                obs, info = env.reset(options={"scenario": scenario})
+            else:
+                # AutoReset handles it; but for manual reset:
+                pass
 
         # Progress logging
         if step % 10_000 == 0 or step == steps:
@@ -248,9 +256,21 @@ def main():
         type=int, default=50_000,
         help="TrajectoryRecorder flush buffer size (default: 50000)",
     )
+    parser.add_argument(
+        "--random-start",
+        action="store_true",
+        help="Randomize starting positions and damage each episode",
+    )
+    parser.add_argument(
+        "--scenario",
+        type=str, default=None,
+        help="Start each episode from a named scenario (e.g. 'recovery_deep')",
+    )
     args = parser.parse_args()
 
     opponent = None if args.opponent.lower() == "none" else args.opponent
+
+    scenario = args.scenario
 
     collect(
         output=args.output,
@@ -261,6 +281,8 @@ def main():
         expert=args.expert,
         dense_reward=args.dense_reward,
         buffer_size=args.buffer_size,
+        scenario=scenario,
+        random_start=args.random_start,
     )
 
 

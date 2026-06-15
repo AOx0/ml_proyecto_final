@@ -589,3 +589,127 @@ class TestResidualHead:
         assert z.grad is not None
         for p in head.parameters():
             assert p.grad is not None
+
+
+class TestCJEPA:
+    """Tests for C-JEPA object-level latent masking."""
+
+    def test_c_jepa_forward(self):
+        """SmeshJEPA with C-JEPA should forward without error."""
+        model = SmeshJEPA(
+            obs_dim=53, action_dim=8, latent_dim=64, hidden_dim=128,
+            encoder_mode="mlp", c_jepa=True, c_jepa_mask_prob=0.3,
+        )
+        B, T = 4, 20
+        obs_seq = torch.randn(B, T, 53)
+        actions = torch.randint(0, 2, (B, T, 8)).float()
+        result = model(obs_seq, actions)
+        assert "c_jepa_loss" in result
+        assert result["loss"].requires_grad
+
+    def test_c_jepa_split_heads_exist(self):
+        """C-JEPA model should have split_head, merge_head, opp_reconstruct."""
+        model = SmeshJEPA(
+            obs_dim=53, action_dim=8, latent_dim=64, hidden_dim=128,
+            encoder_mode="mlp", c_jepa=True,
+        )
+        assert hasattr(model, "split_head")
+        assert hasattr(model, "merge_head")
+        assert hasattr(model, "opp_reconstruct")
+        assert model.z_self_dim == 32
+        assert model.z_opp_dim == 32
+
+    def test_c_jepa_loss_nonzero(self):
+        """C-JEPA reconstruction loss should be > 0 when masking occurs."""
+        torch.manual_seed(42)
+        model = SmeshJEPA(
+            obs_dim=53, action_dim=8, latent_dim=64, hidden_dim=128,
+            encoder_mode="mlp", c_jepa=True, c_jepa_mask_prob=1.0,  # always mask
+        )
+        B, T = 8, 20
+        obs_seq = torch.randn(B, T, 53)
+        actions = torch.randint(0, 2, (B, T, 8)).float()
+        result = model(obs_seq, actions)
+        assert result["c_jepa_loss"] > 0, f"C-JEPA loss should be > 0 with 100% masking, got {result['c_jepa_loss']}"
+
+    def test_c_jepa_backward(self):
+        """Gradients should flow through C-JEPA components."""
+        model = SmeshJEPA(
+            obs_dim=53, action_dim=8, latent_dim=64, hidden_dim=128,
+            encoder_mode="mlp", c_jepa=True, c_jepa_mask_prob=0.5,
+        )
+        B, T = 4, 20
+        obs_seq = torch.randn(B, T, 53)
+        actions = torch.randint(0, 2, (B, T, 8)).float()
+        result = model(obs_seq, actions)
+        result["loss"].backward()
+        # Check split_head gets gradients
+        for p in model.split_head.parameters():
+            assert p.grad is not None
+
+
+class TestTDJEPA:
+    """Tests for TD-JEPA policy-conditioned predictor."""
+
+    def test_td_jepa_forward(self):
+        """SmeshJEPA with TD-JEPA should forward without error."""
+        model = SmeshJEPA(
+            obs_dim=53, action_dim=8, latent_dim=64, hidden_dim=128,
+            encoder_mode="mlp", td_jepa=True,
+        )
+        B, T = 4, 20
+        obs_seq = torch.randn(B, T, 53)
+        actions = torch.randint(0, 2, (B, T, 8)).float()
+        result = model(obs_seq, actions)
+        assert result["loss"].requires_grad
+
+    def test_td_jepa_predictor_has_opp_encoder(self):
+        """TD-JEPA predictor should have opp_encoder."""
+        model = SmeshJEPA(
+            obs_dim=53, action_dim=8, latent_dim=64, hidden_dim=128,
+            encoder_mode="mlp", td_jepa=True,
+        )
+        assert hasattr(model.predictor, "opp_encoder")
+        assert model.predictor.mode == "td_jepa"
+
+    def test_td_jepa_predictor_with_opp_obs(self):
+        """TD-JEPA predictor should accept opponent obs."""
+        pred = SmeshPredictor(latent_dim=64, action_dim=8, hidden_dim=128, mode="td_jepa")
+        z = torch.randn(4, 64)
+        a = torch.randint(0, 2, (4, 8)).float()
+        opp_obs = torch.randn(4, 12)  # opponent fields from obs
+        out = pred(z, a, opp_obs=opp_obs)
+        assert out.shape == (4, 64)
+
+    def test_td_jepa_backward(self):
+        """Gradients should flow through TD-JEPA opp_encoder."""
+        model = SmeshJEPA(
+            obs_dim=53, action_dim=8, latent_dim=64, hidden_dim=128,
+            encoder_mode="mlp", td_jepa=True,
+        )
+        B, T = 4, 20
+        obs_seq = torch.randn(B, T, 53)
+        actions = torch.randint(0, 2, (B, T, 8)).float()
+        result = model(obs_seq, actions)
+        result["loss"].backward()
+        for p in model.predictor.opp_encoder.parameters():
+            assert p.grad is not None
+
+    def test_c_jepa_plus_td_jepa(self):
+        """Both C-JEPA and TD-JEPA should work together."""
+        model = SmeshJEPA(
+            obs_dim=53, action_dim=8, latent_dim=64, hidden_dim=128,
+            encoder_mode="mlp", c_jepa=True, c_jepa_mask_prob=0.3, td_jepa=True,
+        )
+        B, T = 4, 20
+        obs_seq = torch.randn(B, T, 53)
+        actions = torch.randint(0, 2, (B, T, 8)).float()
+        result = model(obs_seq, actions)
+        assert result["loss"].requires_grad
+        assert "c_jepa_loss" in result
+        result["loss"].backward()
+        # Both should get gradients
+        for p in model.split_head.parameters():
+            assert p.grad is not None
+        for p in model.predictor.opp_encoder.parameters():
+            assert p.grad is not None

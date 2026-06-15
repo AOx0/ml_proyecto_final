@@ -64,6 +64,7 @@ def list_scenarios() -> list[str]:
     return sorted(SCENARIOS.keys())
 
 
+# ctx:annotate sample_scenario
 def sample_scenario(
     tags: tuple[str, ...] | None = None,
     difficulty: str | None = None,
@@ -326,4 +327,188 @@ register_scenario(Scenario(
     ]),
     difficulty="medium",
     tags=("knockback",),
+))
+
+# -- Scenario 11: recovery_shallow --
+register_scenario(Scenario(
+    name="recovery_shallow",
+    description="P0 slightly below stage right, slow fall. Easy recovery.",
+    state=_match_state([
+        _char_state(player_id=0, x=340.0, y=-20.0, vy=-5.0, facing=-1.0,
+                    in_air=True, damage_pct=30.0,
+                    spawn_x=-245.0, spawn_y=70.0),
+        _char_state(player_id=1, x=0.0, y=68.1, facing=1.0,
+                    spawn_x=245.0, spawn_y=70.0),
+    ]),
+    difficulty="easy",
+    tags=("recovery",),
+))
+
+# -- Scenario 12: recovery_deep --
+register_scenario(Scenario(
+    name="recovery_deep",
+    description="P0 far below and to the side. Must uair immediately.",
+    state=_match_state([
+        _char_state(player_id=0, x=400.0, y=-100.0, vy=-12.0, facing=-1.0,
+                    in_air=True, damage_pct=80.0,
+                    spawn_x=-245.0, spawn_y=70.0),
+        _char_state(player_id=1, x=280.0, y=68.1, facing=-1.0,
+                    spawn_x=245.0, spawn_y=70.0),
+    ]),
+    difficulty="hard",
+    tags=("recovery",),
+))
+
+# -- Scenario 13: recovery_high_dmg --
+register_scenario(Scenario(
+    name="recovery_high_dmg",
+    description="P0 off-stage at 140% damage. One hit = death.",
+    state=_match_state([
+        _char_state(player_id=0, x=350.0, y=-50.0, vy=-8.0, facing=-1.0,
+                    in_air=True, damage_pct=140.0,
+                    spawn_x=-245.0, spawn_y=70.0),
+        _char_state(player_id=1, x=0.0, y=68.1, facing=1.0,
+                    spawn_x=245.0, spawn_y=70.0),
+    ]),
+    difficulty="hard",
+    tags=("recovery",),
+))
+
+# -- Scenario 14: recovery_wrong_facing --
+register_scenario(Scenario(
+    name="recovery_wrong_facing",
+    description="P0 off-stage facing away from stage. Must reverse uair or drift.",
+    state=_match_state([
+        _char_state(player_id=0, x=-380.0, y=-80.0, vy=-6.0, facing=-1.0,
+                    in_air=True, damage_pct=50.0,
+                    spawn_x=-245.0, spawn_y=70.0),
+        _char_state(player_id=1, x=-280.0, y=68.1, facing=1.0,
+                    spawn_x=245.0, spawn_y=70.0),
+    ]),
+    difficulty="medium",
+    tags=("recovery",),
+))
+
+# -- Scenario 15: recovery_used_falling --
+register_scenario(Scenario(
+    name="recovery_used_falling",
+    description="P0 has already used recovery (recover_used=True). Only fast fall + drift available.",
+    state=_match_state([
+        _char_state(player_id=0, x=200.0, y=50.0, vy=-3.0, facing=1.0,
+                    in_air=True, recover_used=True, damage_pct=60.0,
+                    spawn_x=-245.0, spawn_y=70.0),
+        _char_state(player_id=1, x=0.0, y=68.1, facing=-1.0,
+                    spawn_x=245.0, spawn_y=70.0),
+    ]),
+    difficulty="hard",
+    tags=("recovery",),
+))
+
+# -- Scenario 16: aerial_drift --
+register_scenario(Scenario(
+    name="aerial_drift",
+    description="P0 high above stage. Practice controlled descent and aerial positioning.",
+    state=_match_state([
+        _char_state(player_id=0, x=0.0, y=180.0, vy=5.0, facing=1.0,
+                    in_air=True, damage_pct=20.0,
+                    spawn_x=-245.0, spawn_y=70.0),
+        _char_state(player_id=1, x=50.0, y=68.1, facing=-1.0,
+                    spawn_x=245.0, spawn_y=70.0),
+    ]),
+    difficulty="easy",
+    tags=("flight",),
+))
+
+# -- Scenario 17: aerial_combat --
+register_scenario(Scenario(
+    name="aerial_combat",
+    description="Both players airborne near side platform. Aerial fight.",
+    state=_match_state([
+        _char_state(player_id=0, x=-130.0, y=160.0, vy=0.0, facing=1.0,
+                    in_air=True, damage_pct=40.0,
+                    spawn_x=-245.0, spawn_y=70.0),
+        _char_state(player_id=1, x=-80.0, y=155.0, vy=-2.0, facing=-1.0,
+                    in_air=True, damage_pct=40.0,
+                    spawn_x=245.0, spawn_y=70.0),
+    ]),
+    difficulty="medium",
+    tags=("flight", "aerial"),
+))
+
+# -- Scenario 18: edge_guard_pressure --
+register_scenario(Scenario(
+    name="edge_guard_pressure",
+    description="P0 on stage edge, P1 off-stage at high damage. Edge-guard opportunity.",
+    state=_match_state([
+        _char_state(player_id=0, x=310.0, y=68.1, facing=1.0,
+                    spawn_x=-245.0, spawn_y=70.0),
+        _char_state(player_id=1, x=420.0, y=-60.0, vy=-8.0, facing=-1.0,
+                    in_air=True, damage_pct=110.0,
+                    spawn_x=245.0, spawn_y=70.0),
+    ]),
+    difficulty="medium",
+    tags=("edge_guard",),
+))
+
+# -- Scenario 19: di_practice --
+register_scenario(Scenario(
+    name="di_practice",
+    description="P0 in hitstun at high damage. Must DI (directional influence) toward stage.",
+    state=_match_state([
+        _char_state(player_id=0, x=200.0, y=100.0, vx=15.0, vy=8.0, facing=1.0,
+                    action=7, action_frame=10, in_air=True,
+                    damage_pct=120.0,
+                    spawn_x=-245.0, spawn_y=70.0),
+        _char_state(player_id=1, x=100.0, y=68.1, facing=1.0,
+                    spawn_x=245.0, spawn_y=70.0),
+    ]),
+    difficulty="hard",
+    tags=("recovery", "di"),
+))
+
+# -- Scenario 20: mirror_high_dmg --
+register_scenario(Scenario(
+    name="mirror_high_dmg",
+    description="Both players at 100% damage, center stage. Either could die next.",
+    state=_match_state([
+        _char_state(player_id=0, x=-60.0, y=68.1, facing=1.0,
+                    damage_pct=100.0,
+                    spawn_x=-245.0, spawn_y=70.0),
+        _char_state(player_id=1, x=60.0, y=68.1, facing=-1.0,
+                    damage_pct=100.0,
+                    spawn_x=245.0, spawn_y=70.0),
+    ]),
+    difficulty="medium",
+    tags=("high_damage", "neutral"),
+))
+
+# -- Scenario 21: left_offstage --
+register_scenario(Scenario(
+    name="left_offstage",
+    description="P0 off-stage on the LEFT side. Must recover leftward.",
+    state=_match_state([
+        _char_state(player_id=0, x=-380.0, y=-60.0, vy=-10.0, facing=1.0,
+                    in_air=True, damage_pct=70.0,
+                    spawn_x=-245.0, spawn_y=70.0),
+        _char_state(player_id=1, x=-280.0, y=68.1, facing=-1.0,
+                    spawn_x=245.0, spawn_y=70.0),
+    ]),
+    difficulty="hard",
+    tags=("recovery",),
+))
+
+# -- Scenario 22: both_offstage --
+register_scenario(Scenario(
+    name="both_offstage",
+    description="Both players off-stage. Recover first or edge-guard the opponent.",
+    state=_match_state([
+        _char_state(player_id=0, x=340.0, y=-30.0, vy=-6.0, facing=-1.0,
+                    in_air=True, damage_pct=80.0,
+                    spawn_x=-245.0, spawn_y=70.0),
+        _char_state(player_id=1, x=400.0, y=-80.0, vy=-10.0, facing=-1.0,
+                    in_air=True, damage_pct=110.0,
+                    spawn_x=245.0, spawn_y=70.0),
+    ]),
+    difficulty="hard",
+    tags=("recovery", "edge_guard"),
 ))

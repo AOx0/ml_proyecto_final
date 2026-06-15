@@ -77,24 +77,42 @@ class SmeshEncoder(nn.Module):
         else:
             raise ValueError(f"mode must be 'mlp' or 'gru', got {mode!r}")
 
-    def forward(self, obs: torch.Tensor, hidden: torch.Tensor | None = None):
+    def forward(self, obs: torch.Tensor, hidden: torch.Tensor | None = None,
+               return_all: bool = False):
         """
         Args:
             obs: (B, obs_dim) for mlp, or (B, T, obs_dim) for gru.
                  If (B, obs_dim) in gru mode, treated as T=1.
             hidden: (1, B, hidden_dim) GRU state, or None.
+            return_all: If True and GRU mode, return latents for every
+                        timestep (B, T, latent_dim) instead of just the
+                        last one. Used for sequence-level BC and episode-aware
+                        A2C. Default False for backward compat.
 
         Returns:
-            z: (B, latent_dim)
+            z: (B, latent_dim) or (B, T, latent_dim) if return_all
             new_hidden: (1, B, hidden_dim) or None (mlp mode)
         """
         if self.mode == "mlp":
+            if return_all and obs.dim() == 3:
+                # For MLP, all timesteps are independent anyway
+                B, T, D = obs.shape
+                z = self.net(obs.reshape(B * T, D))  # (B*T, latent)
+                z = z.reshape(B, T, -1)  # (B, T, latent)
+                return z, None
             return self.net(obs), None
         else:
             if obs.dim() == 2:
                 obs = obs.unsqueeze(1)  # (B, 1, obs_dim)
             out, new_hidden = self.gru(obs, hidden)
-            z = self.proj(out[:, -1, :])  # last timestep
+            # return_all: return latents for every timestep (B, T, latent_dim)
+            #             needed for sequence-level BC and episode-aware A2C
+            # default:    return only last timestep (B, latent_dim)
+            #             used for JEPA pretraining and single-frame inference
+            if return_all:
+                z = self.proj(out)  # (B, T, latent_dim)
+            else:
+                z = self.proj(out[:, -1, :])  # (B, latent_dim)
             return z, new_hidden
 
 
@@ -159,31 +177,65 @@ class SmeshTargetEncoder(nn.Module):
 
 # ctx:annotate SmeshPredictor
 class SmeshPredictor(nn.Module):
-    """Predict next latent from current latent + actions (both players)."""
+    """Predict next latent from current latent + actions (both players).
+
+    Two modes:
+      'standard': unconditional T(z, a) -> z'
+      'td_jepa': policy-conditioned T(z, a, z_opp) -> z'
+        where z_opp encodes opponent style/policy, enabling
+        zero-shot opponent adaptation (TD-JEPA, Bagatella et al. 2026).
+    """
 
     def __init__(
         self,
         latent_dim: int = 64,
         action_dim: int = 8,
         hidden_dim: int = 128,
+        mode: str = "standard",
+        opp_latent_dim: int | None = None,
     ) -> None:
         super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(latent_dim + action_dim, hidden_dim),
-            nn.GELU(),
-            nn.Linear(hidden_dim, hidden_dim),
-            nn.GELU(),
-            nn.Linear(hidden_dim, latent_dim),
-        )
+        self.mode = mode
+        self.opp_latent_dim = opp_latent_dim or latent_dim // 2
 
-    def forward(self, z: torch.Tensor, action: torch.Tensor) -> torch.Tensor:
+        if mode == "td_jepa":
+            # TD-JEPA: policy-conditioned predictor
+            # T(z_self, a, z_opp) -> z'_self
+            # z_opp is a learned opponent embedding from the observation
+            self.opp_encoder = nn.Sequential(
+                nn.Linear(12, hidden_dim // 2),  # 12-dim opponent obs fields
+                nn.GELU(),
+                nn.Linear(hidden_dim // 2, self.opp_latent_dim),
+            )
+            self.net = nn.Sequential(
+                nn.Linear(latent_dim + action_dim + self.opp_latent_dim, hidden_dim),
+                nn.GELU(),
+                nn.Linear(hidden_dim, hidden_dim),
+                nn.GELU(),
+                nn.Linear(hidden_dim, latent_dim),
+            )
+        else:
+            # Standard: T(z, a) -> z'
+            self.net = nn.Sequential(
+                nn.Linear(latent_dim + action_dim, hidden_dim),
+                nn.GELU(),
+                nn.Linear(hidden_dim, hidden_dim),
+                nn.GELU(),
+                nn.Linear(hidden_dim, latent_dim),
+            )
+
+    def forward(self, z: torch.Tensor, action: torch.Tensor, opp_obs: torch.Tensor | None = None) -> torch.Tensor:
         """
         Args:
             z: (B, latent_dim) current latent
             action: (B, action_dim) action vector (both players)
+            opp_obs: (B, 12) opponent observation fields (only for td_jepa mode)
         Returns:
             z_pred: (B, latent_dim) predicted next latent
         """
+        if self.mode == "td_jepa" and opp_obs is not None:
+            z_opp = self.opp_encoder(opp_obs)  # (B, opp_latent_dim)
+            return self.net(torch.cat([z, action, z_opp], dim=-1))
         return self.net(torch.cat([z, action], dim=-1))
 
 
@@ -291,6 +343,14 @@ class SmeshJEPA(nn.Module):
     Optional auxiliary head: predicts a function of observations (e.g.,
     actions) from the latent to anchor the representation and prevent
     collapse. Loss: L_total = L_pred + vicreg_w * L_vicreg + aux_w * L_aux.
+
+    C-JEPA extension (Nam/LeCun, ICML 2026): split latent into z_self + z_opp,
+    randomly mask z_opp during training to force counterfactual interaction
+    reasoning. The predictor must infer opponent dynamics from z_self + actions.
+
+    TD-JEPA extension (Bagatella et al., ICLR 2026): policy-conditioned predictor
+    T(z, a, z_opp_policy) -> z' where z_opp_policy encodes opponent style.
+    Enables zero-shot opponent adaptation via successor features.
     """
 
     def __init__(
@@ -309,6 +369,11 @@ class SmeshJEPA(nn.Module):
         aux_dim: int = 4,             # output dim of auxiliary head (P0 action buttons)
         opponent_weight: float = 0.0,  # weight for opponent prediction loss (0 = disabled)
         encoder: nn.Module | None = None,  # custom encoder (e.g. SmeshAttentionEncoder)
+        # --- C-JEPA parameters ---
+        c_jepa: bool = False,         # enable object-level latent masking
+        c_jepa_mask_prob: float = 0.3, # probability of masking z_opp each training step
+        # --- TD-JEPA parameters ---
+        td_jepa: bool = False,         # enable policy-conditioned predictor
     ) -> None:
         super().__init__()
         if encoder is not None:
@@ -316,7 +381,32 @@ class SmeshJEPA(nn.Module):
         else:
             self.encoder = SmeshEncoder(obs_dim, latent_dim, hidden_dim, encoder_mode, history_len)
         self.target_encoder = SmeshTargetEncoder(self.encoder)
-        self.predictor = SmeshPredictor(latent_dim, action_dim, hidden_dim)
+
+        # C-JEPA: split latent into z_self and z_opp
+        self.c_jepa = c_jepa
+        self.c_jepa_mask_prob = c_jepa_mask_prob
+        if c_jepa:
+            # Split latent_dim into self and opponent components
+            self.z_self_dim = latent_dim // 2
+            self.z_opp_dim = latent_dim - self.z_self_dim
+            # Projection heads to split/merge latents
+            self.split_head = nn.Linear(latent_dim, latent_dim, bias=False)
+            self.merge_head = nn.Linear(latent_dim, latent_dim, bias=False)
+            # C-JEPA reconstruction head: predict masked z_opp from z_self + actions
+            self.opp_reconstruct = nn.Sequential(
+                nn.Linear(self.z_self_dim + action_dim, hidden_dim // 2),
+                nn.GELU(),
+                nn.Linear(hidden_dim // 2, self.z_opp_dim),
+            )
+        else:
+            self.z_self_dim = latent_dim
+            self.z_opp_dim = 0
+
+        # TD-JEPA: policy-conditioned predictor
+        self.td_jepa = td_jepa
+        predictor_mode = "td_jepa" if td_jepa else "standard"
+        self.predictor = SmeshPredictor(latent_dim, action_dim, hidden_dim, mode=predictor_mode)
+
         self.vicreg = VICRegLoss()
         self.ema_momentum = ema_momentum
         self.pred_weight = pred_weight
@@ -375,12 +465,39 @@ class SmeshJEPA(nn.Module):
         if z_0.dim() == 3:
             z_0 = z_0.squeeze(1)  # (B, latent_dim)
 
+        # C-JEPA: split z_0 into z_self + z_opp, optionally mask z_opp
+        if self.c_jepa:
+            z_split = self.split_head(z_0)  # (B, latent_dim)
+            z_self = z_split[:, :self.z_self_dim]
+            z_opp = z_split[:, self.z_self_dim:]
+            # Randomly mask z_opp during training
+            mask = (torch.rand(z_0.shape[0], 1, device=z_0.device) < self.c_jepa_mask_prob).float()
+            z_opp_masked = z_opp * (1.0 - mask)  # zero out z_opp when masked
+            z_0_for_pred = self.merge_head(torch.cat([z_self, z_opp_masked], dim=-1))
+            # C-JEPA reconstruction loss: predict z_opp from z_self + action
+            if mask.sum() > 0:
+                z_opp_recon = self.opp_reconstruct(torch.cat([z_self, actions[:, 0, :]], dim=-1))
+                c_jepa_loss = F.mse_loss(z_opp_recon[mask.squeeze() > 0], z_opp[mask.squeeze() > 0])
+            else:
+                c_jepa_loss = torch.tensor(0.0, device=z_0.device)
+        else:
+            z_0_for_pred = z_0
+            c_jepa_loss = torch.tensor(0.0, device=z_0.device)
+
         # Multi-step prediction rollout
         pred_losses = {}
-        z_current = z_0
+        z_current = z_0_for_pred
         for k in range(1, max_k + 1):
-            # Predict z_{t+k} from z_{t} + action at step t+k-1
-            z_pred = self.predictor(z_current, actions[:, k - 1, :])
+            # TD-JEPA: pass opponent obs to predictor if available
+            opp_obs = obs_seq[:, k - 1, 12:24] if self.td_jepa and obs_seq.shape[-1] >= 24 else None
+            # C-JEPA: apply masking during rollout too
+            if self.c_jepa and k > 1:
+                z_split = self.split_head(z_current)
+                z_self = z_split[:, :self.z_self_dim]
+                z_opp = z_split[:, self.z_self_dim:]
+                z_opp_masked = z_opp * (1.0 - mask)  # same mask as step 1
+                z_current = self.merge_head(torch.cat([z_self, z_opp_masked], dim=-1))
+            z_pred = self.predictor(z_current, actions[:, k - 1, :], opp_obs=opp_obs)
             # Target: stop-gradient z_{t+k} from target encoder
             target_k = target_z_all[:, k, :].detach()
             step_loss = F.mse_loss(z_pred, target_k)
@@ -434,6 +551,7 @@ class SmeshJEPA(nn.Module):
             + self.vicreg_weight * vicreg_loss
             + self.aux_weight * aux_loss
             + self.opponent_weight * opponent_loss
+            + c_jepa_loss  # C-JEPA reconstruction loss (0 if not enabled)
         )
 
         return {
@@ -442,6 +560,7 @@ class SmeshJEPA(nn.Module):
             "vicreg_loss": vicreg_loss,
             "aux_loss": aux_loss.item() if isinstance(aux_loss, torch.Tensor) and aux_loss.requires_grad else aux_loss,
             "opponent_loss": opponent_loss.item() if isinstance(opponent_loss, torch.Tensor) and opponent_loss.requires_grad else opponent_loss,
+            "c_jepa_loss": c_jepa_loss.item() if isinstance(c_jepa_loss, torch.Tensor) and c_jepa_loss.requires_grad else c_jepa_loss,
             "pred_losses": {k: v.item() for k, v in pred_losses.items()},
         }
 

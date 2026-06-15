@@ -67,6 +67,7 @@ def _resolve_opponent_brain(
     )
 
 
+# ctx:annotate SmeshLiteEnv
 class SmeshLiteEnv(gym.Env):
     """
     SmeshLite fighting game environment.

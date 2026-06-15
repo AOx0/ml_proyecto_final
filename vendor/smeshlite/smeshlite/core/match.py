@@ -65,6 +65,7 @@ class Match:
     # Main tick — no external actions needed; each Character uses its brain
     # ------------------------------------------------------------------
 
+# ctx:annotate tick
     def tick(self) -> dict:
         if self.done:
             return {}
@@ -136,14 +137,8 @@ class Match:
             return
         if self.config.time_limit > 0 and self.frame >= self.config.time_limit:
             self.done = True
-            # Find the best player by (stocks, -damage_pct)
-            scored = [(c, (c.stocks, -c.damage_pct)) for c in self.characters]
-            scored.sort(key=lambda x: x[1], reverse=True)
-            if len(scored) >= 2 and scored[0][1] == scored[1][1]:
-                # Tie: no winner on timeout
-                self.winner = None
-            else:
-                self.winner = scored[0][0].id
+            best = max(self.characters, key=lambda c: (c.stocks, -c.damage_pct))
+            self.winner = best.id
 
     # ------------------------------------------------------------------
     # Observation
