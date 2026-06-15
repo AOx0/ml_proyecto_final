@@ -618,7 +618,7 @@ _Dominancia_ (Dom%) = victorias con 3 stocks restantes / total de victorias. 100
 
 #figure(
   image("imgs/stock_dominance.svg", width: 100%),
-  caption: [Composición de victorias (3 stocks): barras apiladas por stocks restantes (izq.) y dispersión win rate vs dominancia por oponente (der.)],
+  caption: [Composición de victorias (3 stocks): barras apiladas por stocks restantes del agente ganador, agregado sobre todos los oponentes],
 )
 
 == Análisis por Modelo
