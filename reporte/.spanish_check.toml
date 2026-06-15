@@ -61,7 +61,13 @@ words = [
   "region",
 
   # File extensions / paths
-  "JSON",
+  "JSON", "p0", "p1", "feat", "Feature", "data", "obs", "actions",
+  "full", "single", "none", "Random", "Bot", "Izquierda", "Derecha",
+  "Arriba", "Ataque", "Boton", "Divergencia", "start", "reporte", "svg",
+  "numpy", "altair", "h5py", "py", "idx", "env", "eps", "rnd", "df",
+  "trunc", "TitleParams", "fontSize", "labelAngle", "cornerRadiusTopLeft",
+  "cornerRadiusTopRight", "btn", "corrcoef", "stage", "blast",
+  "autocorrelation", "Autocorrelation", "Autocorrelacion",
 ]
 
 files = ["vendor/**", "scripts/**"]
