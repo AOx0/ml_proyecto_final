@@ -1,0 +1,1 @@
+/home/ae/.ai/agent/extensions/spell-check.ts

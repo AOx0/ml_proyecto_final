@@ -58,9 +58,9 @@
 
 = Descripción del Problema
 
-La automatización de agentes artificiales en videojuegos competitivos representa un área de investigación activa con implicaciones tanto técnicas como de experiencia de usuario. En géneros como los juegos de pelea o los battle royale — ejemplificados por títulos como *Super Smash Bros.* o *Fortnite* — la integración de bots inteligentes cumple una función dual: reducir los tiempos de emparejamiento (matchmaking) y ofrecer oponentes adaptativos que escalen al nivel de habilidad del jugador.
+La automatización de agentes artificiales en videojuegos competitivos representa un área de investigación activa con implicaciones tanto técnicas como de experiencia de usuario. En géneros como los juegos de pelea o los battle royale — ejemplificados por títulos como *Super Smash Bros.* o *Fortnite* — la integración de bots inteligentes reduce los tiempos de emparejamiento (matchmaking) y ofrece oponentes adaptativos que escalan al nivel de habilidad del jugador.
 
-La ausencia de esta capacidad tiene consecuencias medibles: *Splatoon 3*, que prescinde completamente de bots en sus lobbies en línea, ha recibido críticas recurrentes por sus frecuentes errores de conexión; mientras que en *Super Smash Bros.*, los jugadores de alto nivel carecen de agentes artificiales que repliquen la exigencia técnica del juego competitivo en torneos.
+La ausencia de esta capacidad tiene consecuencias medibles. *Splatoon 3*, que prescinde completamente de bots en sus lobbies en línea, ha recibido críticas recurrentes por sus frecuentes errores de conexión. Mientras tanto, en *Super Smash Bros.*, los jugadores de alto nivel carecen de agentes artificiales que repliquen la exigencia técnica del juego competitivo en torneos.
 
 == Descripción del Entorno
 
@@ -109,7 +109,7 @@ El espacio de acción es discreto con 4 acciones binarias (izquierda, derecha, a
 
 == Variable Objetivo
 
-El objetivo es maximizar la recompensa acumulada, compuesta por señales densas de recompensa que incluyen: daño infligido, knockouts (KO), muertes, aproximación al oponente, proximidad, recompensa de ataque, penalización por tiempo, penalización por no hacer daño, urgencia, presión de borde, combos, presión de hitstun, penalización por fuera del escenario y ataque aéreo.
+El objetivo es maximizar la recompensa acumulada, compuesta por señales densas de recompensa que incluyen daño infligido, knockouts (KO), muertes, aproximación al oponente, proximidad, recompensa de ataque, penalización por tiempo, penalización por no hacer daño, urgencia, presión de borde, combos, presión de hitstun, penalización por fuera del escenario y ataque aéreo.
 
 El criterio final de evaluación es el porcentaje de victorias (_win rate_) contra los agentes de referencia en partidas de 1 y 3 _stocks_.
 
@@ -128,7 +128,7 @@ La comparación contra estos agentes permite verificar que el entorno recompensa
 
 = Baseline (`Smesh_Bot`)
 
-El juego original incorpora un agente algorítmico denominado `SmeshBot`, un _port_ directo de la IA del juego web original (Ultra Mega Smesh). Su arquitectura es una máquina de estados con bloqueos (_blocking-loop state machine_) que alterna entre cuatro comportamientos principales: persecución, ataque/carga, reacción defensiva y recuperación de caída. Todo su comportamiento emerge de reglas programáticas explícitas, sin ningún componente de aprendizaje.
+El juego original incorpora un agente algorítmico denominado `SmeshBot`, un _port_ directo de la IA del juego web original (Ultra Mega Smesh). Su arquitectura es una máquina de estados con bloqueos (_blocking-loop state machine_) que alterna entre persecución, ataque/carga, reacción defensiva y recuperación de caída. Todo su comportamiento emerge de reglas programáticas explícitas, sin ningún componente de aprendizaje.
 
 == Arquitectura del Smesh_Bot
 
@@ -144,10 +144,10 @@ El bot opera en un ciclo de decisión por _frame_ con la siguiente lógica jerá
     fill: grayc.lighten(50%),
     columns: (2fr, 5fr),
     table.header(hc[Módulo], hc[Descripción]),
-    [_React_], [Red de seguridad: retiro ante oponente invulnerable (respawn) o recuperación de caída (up+attack cuando $v_("y") < -2$ y no hay plataforma abajo)],
-    [_Pursue_], [Persecución con offset predictivo: camina hacia $x_("opp") + "offset" times "facing"$ con offset re-roll cada _patience_ frames. Usa RaycastSensors para detectar bordes y saltar gaps],
+    [_React_], [Red de seguridad. Retiro ante oponente invulnerable (respawn) o recuperación de caída (up+attack cuando $v_("y") < -2$ y no hay plataforma abajo)],
+    [_Pursue_], [Persecución con offset predictivo. Camina hacia $x_("opp") + "offset" times "facing"$ con offset re-roll cada _patience_ frames. Usa RaycastSensors para detectar bordes y saltar gaps],
     [_Attack_], [Ataque rápido aéreo cuando $abs("dx"), abs("dy") < 0.6 times "aggr_dist"$],
-    [_Charge Attack_], [Carga de ataque: selecciona target de carga (75% si daño del oponente > `ko_hunger`, 50% si no), mantiene carga mientras producto punto $>= 0.5$, libera en _sweetspot_ auto-calibrado],
+    [_Charge Attack_], [Carga de ataque. Selecciona target de carga (75% si daño del oponente > `ko_hunger`, 50% si no), mantiene carga mientras producto punto $>= 0.5$, libera en _sweetspot_ auto-calibrado],
   )
 )
 
@@ -174,21 +174,21 @@ El bot expone 10 hiperparámetros que controlan su comportamiento de combate:
     [attack_cooldown_frames], [25], [Frames de espera entre ataques],
     [groundpoint_exclusion_zone], [60.0], [Distancia del raycast para detectar bordes],
     [max_target_x_offset], [250.0], [Amplitud del jitter predictivo de persecución],
-    [barrier_reaction_threshold], [200.0], [Distancia al borde para evitar caer; umbral de recuperación],
+    [barrier_reaction_threshold], [200.0], [Distancia al borde para evitar caer. Umbral de recuperación],
   )
 )
 
 == Mecanismo de Auto-calibración
 
-Un aspecto notable del `SmeshBot` es su sistema de _sweetspots_ auto-calibrados: cuando libera un ataque cargado, el bot observa durante 10 frames si el daño del oponente aumentó. Si el ataque conectó, actualiza la distancia óptima para ese número de ataque como el promedio entre el valor previo y la distancia observada. Esto le permite ajustar progresivamente el rango de sus ataques sin aprendizaje explícito.
+Un aspecto notable del `SmeshBot` es su sistema de _sweetspots_ auto-calibrados. Cuando libera un ataque cargado, el bot observa durante 10 frames si el daño del oponente aumentó. Si el ataque conectó, actualiza la distancia óptima para ese número de ataque como el promedio entre el valor previo y la distancia observada. Esto le permite ajustar progresivamente el rango de sus ataques sin aprendizaje explícito.
 
 == Limitaciones Estructurales
 
 A pesar de su sofisticación relativa, el agente presenta limitaciones fundamentales derivadas de su naturaleza algorítmica:
 
-- *Rigidez contextual*: el bot asume invariablemente que su ataque aéreo ascendente (up+attack) corresponde a una acción de recuperación, sin considerar el contexto ofensivo. No puede decidir _edge-guarding_ ofensivo.
-- *Barrier Reaction Threshold = 200.0*: el bot se niega a acercarse a más de 200px del borde del escenario. Esto implica que durante el 99.7% de los frames de _edge-guarding_ (oponente fuera del escenario), el bot permanece en el centro ($x approx 0$), nunca persiguiendo al oponente al borde.
-- *Sin adaptación a largo plazo*: los _sweetspots_ son la única forma de aprendizaje, y solo ajustan distancias de ataque, no estrategia.
+- *Rigidez contextual*. El bot asume invariablemente que su ataque aéreo ascendente (up+attack) corresponde a una acción de recuperación, sin considerar el contexto ofensivo. No puede decidir _edge-guarding_ ofensivo.
+- *Barrier Reaction Threshold = 200.0*. El bot se niega a acercarse a más de 200px del borde del escenario. Esto implica que durante el 99.7% de los frames de _edge-guarding_ (oponente fuera del escenario), el bot permanece en el centro ($x approx 0$), nunca persiguiendo al oponente al borde.
+- *Sin adaptación a largo plazo*. Los _sweetspots_ son la única forma de aprendizaje, y solo ajustan distancias de ataque, no estrategia.
 
 Estas limitaciones hacen que, incluso con sus hiperparámetros calibrados para la dificultad máxima, el agente no constituya un desafío significativo para un jugador experimentado. Además, como fuente de datos de experto para clonación de comportamiento, sus deficiencias en _edge-guarding_ se transfieren directamente al modelo entrenado (sección de Interpretabilidad).
 
@@ -198,7 +198,7 @@ La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado 
 
 == JEPA: Joint-Embedding Predictive Architecture
 
-El componente central del sistema es `SmeshJEPA`, una adaptación de la arquitectura JEPA (LeCun, 2023) a datos de baja dimensionalidad. A diferencia de las implementaciones originales orientadas a imágenes, nuestra variante opera directamente sobre las 53 dimensiones de observación del entorno.
+El componente central del sistema es `SmeshJEPA`, una adaptación de la arquitectura JEPA (LeCun, 2023) a datos de baja dimensionalidad. A diferencia de las implementaciones originales orientadas a imágenes, la variante propuesta opera directamente sobre las 53 dimensiones de observación del entorno.
 
 El modelo consta de los siguientes componentes:
 
@@ -272,7 +272,7 @@ La evolución del agente A2C sigue una cadena de warm-starts donde cada hito abo
     columns: (2fr, 3fr, 2fr),
     table.header(hc[Hito], hc[Descripción], hc[Checkpoint]),
     [1. BC base], [Clonación de comportamiento sobre codificador JEPA congelado], [`jepa_aux_bc_frozen.pt`],
-    [2. A2C Smesh-only], [A2C contra Smesh Bot; win rate 93% en 3-stock], [`online_a2c_aerial/best.pt`],
+    [2. A2C Smesh-only], [A2C contra Smesh Bot. Win rate 93% en 3-stock], [`online_a2c_aerial/best.pt`],
     [3. A2C curriculum (GRU)], [Codificador GRU + curriculum vs Smesh y Q-Table. 100% dominancia vs QT-RR, pero 20% vs Smesh], [`v2_a2c_gru_curriculum/best.pt`],
     [4. Curriculum+BC_reg (MLP)], [Curriculum secuencial (5 oponentes) + BC reg. 100% vs todos en 3-stock], [`best_all_opp.pt`],
   )
@@ -299,9 +299,9 @@ La evolución del agente A2C sigue una cadena de warm-starts donde cada hito abo
 
 _Análisis de la progresión_:
 
-- *Hito 1 $->$ 2*: El BC solo logra 6% vs Smesh Bot; A2C contra Smesh Bot eleva a 93%. El salto de offline a online es la mejora más grande. Sin embargo, el agente solo vence a un oponente a la vez (0% vs QTable-Smesh).
-- *Hito 2 $->$ 3*: El codificador GRU captura dependencias temporales y logra 100% dominancia vs QTable-RR (todas las victorias con 3 stocks intactos), pero es débil vs Smesh Bot (20%). El MLP es mejor vs Smesh (93% vs 20%); el GRU es mejor vs QT-RR (100% dominancia vs 0%). Son perfiles complementarios.
-- *Hito 3 $->$ 4*: La combinación de BC regularización + curriculum secuencial sobre el MLP completa la conquista. QTable-Smesh sube de 0% a 100%. Cada oponente se domina _completamente_ antes de avanzar al siguiente.
+- *Hito 1 $->$ 2*. El BC solo logra 6% vs Smesh Bot. A2C contra Smesh Bot eleva a 93%. El salto de offline a online es la mejora más grande. Sin embargo, el agente solo vence a un oponente a la vez (0% vs QTable-Smesh).
+- *Hito 2 $->$ 3*: El codificador GRU captura dependencias temporales y logra 100% dominancia vs QTable-RR (todas las victorias con 3 stocks intactos), pero es débil vs Smesh Bot (20%). El MLP es mejor vs Smesh (93% vs 20%). El GRU es mejor vs QT-RR (100% dominancia vs 0%). Son perfiles complementarios.
+- *Hito 3 $->$ 4*. La combinación de BC regularización + curriculum secuencial sobre el MLP completa la conquista. QTable-Smesh sube de 0% a 100%. Cada oponente se domina _completamente_ antes de avanzar al siguiente.
 
 === Configuración Final
 
@@ -311,9 +311,9 @@ La configuración del agente campeón combina:
 - *Curriculum de oponentes*: Random $->$ Chaser $->$ Smesh $->$ QTable-RR $->$ QTable-Smesh
 - *BC regularización selectiva* ($lambda = 0.5$) con _down-weight_ de frames de _edge-guard_
 - *Datos mirror-augmented* de SmeshBot
-- _Recompensas anti-stall_: urgencia, penalización por no daño, ataque aéreo
+- _Recompensas anti-stall_. Urgencia, penalización por no daño, ataque aéreo
 
-Parámetros del agente: 36,100. Checkpoint: `best_all_opp.pt`.
+Parámetros del agente: 36,100. Checkpoint `best_all_opp.pt`.
 
 = Q-Tables
 
@@ -397,21 +397,21 @@ La recompensa se calcula incrementalmente cada _tick_ a partir de la diferencia 
 
 == Persistencia y Evaluación
 
-La tabla Q persiste entre partidas: una misma instancia de `QTableBot` se reutiliza a lo largo de múltiples enfrentamientos, acumulando experiencia progresivamente. Las tablas entrenadas se serializan como JSON para inspección y reutilización.
+La tabla Q persiste entre partidas. Una misma instancia de `QTableBot` se reutiliza a lo largo de múltiples enfrentamientos, acumulando experiencia progresivamente. Las tablas entrenadas se serializan como JSON para inspección y reutilización.
 
 == QTableStateOracle
 
 El mapeo de observaciones continuas a estados discretos se expone a través de `QTableStateOracle`, que permite a otros agentes identificar estados explotables o no cubiertos en la tabla Q del oponente. Esto habilita dos capacidades:
 
-- *Inferencia de sesgos*: el agente puede detectar que el oponente Q-Table tiene acciones subóptimas en ciertos estados (ej. nunca ataca en edge_zone=2) y explotarlos.
+- *Inferencia de sesgos*. El agente puede detectar que el oponente Q-Table tiene acciones subóptimas en ciertos estados (ej. nunca ataca en edge_zone=2) y explotarlos.
 - *Mirror augmentation*: la función `obs_to_qtable_state_opponent` invierte las coordenadas ($x -> -x$, `facing` -> -`facing`, izquierda <-> derecha), doblando los datos de entrenamiento efectivos para clonación de comportamiento.
 
 == Resultados
 
 El `QTableBot` entrenado supera consistentemente al `SmeshBot` algorítmico (100% de victorias), lo que lo convierte en un oponente de evaluación más exigente. Dos variantes se usan como evaluación:
 
-- *QTable-RR*: entrenado contra Random Bot, con tabla Q explotable.
-- *QTable-Smesh*: entrenado contra Smesh Bot, con tabla Q más robusta.
+- *QTable-RR*. Entrenado contra Random Bot, con tabla Q explotable.
+- *QTable-Smesh*. Entrenado contra Smesh Bot, con tabla Q más robusta.
 
 Resultados de A2C vs QTableBot antes y después de curriculum:
 
@@ -468,7 +468,7 @@ La búsqueda de hiperparámetros se realizó de forma iterativa, combinando expl
 
 == Estrategia de Búsqueda
 
-Se utilizó una combinación de búsqueda manual guiada y evaluación empírica con 50 partidas por configuración. Dada la naturaleza secuencial del entrenamiento RL (cada iteración depende de la anterior), la validación cruzada tradicional no es aplicable; en su lugar, se evaluó cada configuración con partidas contra todos los oponentes.
+Se utilizó una combinación de búsqueda manual guiada y evaluación empírica con 50 partidas por configuración. Dada la naturaleza secuencial del entrenamiento RL (cada iteración depende de la anterior), la validación cruzada tradicional no es aplicable. En su lugar, se evaluó cada configuración con partidas contra todos los oponentes.
 
 == Hiperparámetros Ajustados
 
@@ -482,12 +482,12 @@ Se utilizó una combinación de búsqueda manual guiada y evaluación empírica 
     fill: grayc.lighten(50%),
     columns: (2fr, 2fr, 1fr, 3fr),
     table.header(hc[Hiperparámetro], hc[Valores Explorados], hc[Óptimo], hc[Justificación]),
-    [Encoder LR], [1e-4, 3e-5, 1e-5], [3e-5], [LR alto destruye representaciones JEPA; bajo es estable],
+    [Encoder LR], [1e-4, 3e-5, 1e-5], [3e-5], [LR alto destruye representaciones JEPA. Bajo es estable],
     [Policy LR], [1e-4, 3e-4, 1e-3], [3e-4], [Equilibrio entre convergencia y estabilidad],
     [BC reg weight ($lambda$)], [0.0, 0.1, 0.3, 0.5, 0.7, 1.0], [0.5], [Previene olvido catastrófico sin limitar A2C],
     [Entropy coeff], [0.0, 0.01, 0.02, 0.05], [0.02], [Exploración suficiente sin destruir política],
     [Training iters], [10, 20, 30, 40, 60, 100], [30], [Más de 40 causa sobreajuste y colapso],
-    [Encoder freeze], [frozen, unfrozen], [frozen], [Congelar preserva representaciones; descongelar reduce pico],
+    [Encoder freeze], [frozen, unfrozen], [frozen], [Congelar preserva representaciones. Descongelar reduce pico],
     [Curriculum order], [Smesh-first, Random-first, 5-opp], [5-opp], [Order Random->Chaser->Smesh->QTable-RR->QTable-Smesh],
     [A2C gamma ($gamma$)], [0.95, 0.99, 0.995], [0.99], [Descuento estándar para episodios cortos],
   )
@@ -495,9 +495,9 @@ Se utilizó una combinación de búsqueda manual guiada y evaluación empírica 
 
 == Overfitting
 
-Se observó sobreajuste significativo después de ~40 iteraciones de A2C con codificador congelado: la política alcanza 100% en evaluaciones de 10 partidas (alta varianza) pero decae a 35% en evaluación de 50 partidas. La configuración óptima de 30 iteraciones evita este problema manteniendo 82% estable en evaluaciones extensas.
+Se observó sobreajuste significativo después de ~40 iteraciones de A2C con codificador congelado. La política alcanza 100% en evaluaciones de 10 partidas (alta varianza) pero decae a 35% en evaluación de 50 partidas. La configuración óptima de 30 iteraciones evita este problema manteniendo 82% estable en evaluaciones extensas.
 
-Con codificador descongelado (_joint_), el sobreajuste es menor pero el pico de rendimiento también baja (70% vs 82%), lo que confirma el paradigma V-JEPA 2-AC: congelar el codificador y entrenar solo los parámetros nuevos.
+Con codificador descongelado (_joint_), el sobreajuste es menor pero el pico de rendimiento también baja (70% vs 82%), lo que confirma el paradigma V-JEPA 2-AC. Congelar el codificador y entrenar solo los parámetros nuevos produce resultados superiores.
 
 = Interpretabilidad
 
@@ -515,11 +515,11 @@ Las características derivadas de combate (`FightingFeatures`) añaden 9 dimensi
     fill: grayc.lighten(50%),
     columns: (2fr, 1fr, 4fr),
     table.header(hc[Característica], hc[Importancia], hc[Interpretación]),
-    [dx_facing], [Alta], [Distancia al oponente en dirección que mira; crítica para alcance de ataque],
-    [opp_threat], [Alta], [Indica si el oponente está atacando; determina decisión defensa vs ataque],
-    [edge_left / edge_right], [Media], [Distancia al borde del escenario; relevante para edge-guarding],
-    [dvx, dvy], [Media], [Velocidad relativa; anticipa movimiento del oponente],
-    [self_hitstun], [Baja], [Vulnerabilidad propia; menos informativo que opp_threat],
+    [dx_facing], [Alta], [Distancia al oponente en dirección que mira. Crítica para alcance de ataque],
+    [opp_threat], [Alta], [Indica si el oponente está atacando. Determina decisión defensa vs ataque],
+    [edge_left / edge_right], [Media], [Distancia al borde del escenario. Relevante para edge-guarding],
+    [dvx, dvy], [Media], [Velocidad relativa. Anticipa movimiento del oponente],
+    [self_hitstun], [Baja], [Vulnerabilidad propia. Menos informativo que opp_threat],
   )
 )
 
@@ -530,9 +530,9 @@ El análisis detallado de las derrotas (14% contra Smesh Bot en 100 partidas) re
 - *Todas las derrotas son por timeout*, no por KO directo.
 - En el 71% de las derrotas (10/14), el agente no consigue ningún KO (0 KOs).
 - El agente inflige entre 150-210% de daño pero no convierte en KO.
-- *Patrón*: Smesh Bot se recupera desde fuera del escenario, y el agente falla el _edge-guarding_.
+- *Patrón*. Smesh Bot se recupera desde fuera del escenario, y el agente falla el _edge-guarding_.
 
-*Causa raíz*: Los datos de BC experto (SmeshBot) contienen 0.3% de frames cerca del borde durante edge-guarding. El experto se queda al centro del escenario (x=0) en 99.7% de estos frames. La BC regularización con estos datos enseña pasividad central durante edge-guarding, no persecución agresiva.
+*Causa raíz*. Los datos de BC experto (SmeshBot) contienen 0.3% de frames cerca del borde durante edge-guarding. El experto se queda al centro del escenario (x=0) en 99.7% de estos frames. La BC regularización con estos datos enseña pasividad central durante edge-guarding, no persecución agresiva.
 
 = Comparación de Modelos
 
@@ -561,19 +561,19 @@ Cada _hito_ representa el mejor resultado alcanzado por cada familia de modelos 
   )
 )
 
-_Leyenda_: `--` indica combate espejo. 50 partidas por celda.
+_Leyenda_. `--` indica combate espejo. 50 partidas por celda.
 
 === Progresión entre Hitos
 
 - *Smesh Bot $->$ QTable-RR*: Incluso el Q-learning tabular más simple supera las reglas _hardcodeadas_. El Q-Table domina a Smesh Bot (100%), confirmando que el aprendizaje online desde experiencia supera la programación explícita.
-- *QTable-RR $->$ JEPA+Aux+BC*: La clonación de comportamiento sin entrenamiento online es incapaz de replicar el desempeño del Q-Table. El BC solo logra 6% vs Smesh Bot (vs 100% del Q-Table). La ventaja del Q-Table es que aprende _durante_ el juego; el BC solo imita pero no adapta.
+- *QTable-RR $->$ JEPA+Aux+BC*: La clonación de comportamiento sin entrenamiento online es incapaz de replicar el desempeño del Q-Table. El BC solo logra 6% vs Smesh Bot (vs 100% del Q-Table). La ventaja del Q-Table es que aprende _durante_ el juego. El BC solo imita pero no adapta.
 - *JEPA+BC $->$ A2C Smesh-only*: El paso de offline a online es el salto más grande: 6% $->$ 93% vs Smesh Bot. El fine-tuning A2C sobre el codificador JEPA congelado añade adaptabilidad que el BC solo no tiene. Sin embargo, el agente solo vence a un oponente a la vez (0% vs Q-Table bots).
-- *A2C Smesh-only $->$ A2C curriculum (GRU)*: El codificador GRU captura dependencias temporales y logra 100% vs QTable-RR con dominancia total (3 stocks restantes), pero es débil vs Smesh Bot (20%). El MLP es mejor vs Smesh (93% vs 20%); el GRU es mejor vs QTable-RR (100% dominancia vs 0%). Son perfiles complementarios.
+- *A2C Smesh-only $->$ A2C curriculum (GRU)*: El codificador GRU captura dependencias temporales y logra 100% vs QTable-RR con dominancia total (3 stocks restantes), pero es débil vs Smesh Bot (20%). El MLP es mejor vs Smesh (93% vs 20%). El GRU es mejor vs QTable-RR (100% dominancia vs 0%). Son perfiles complementarios.
 - *A2C $->$ Curriculum+BC_reg (MLP)*: La combinación de BC regularización + curriculum secuencial sobre el MLP completa la conquista. El agente vence a los 5 oponentes, incluyendo QTable-Smesh (0% $->$ 100%). Cada oponente se domina _completamente_ antes de avanzar al siguiente.
 
 === Composición de Victorias por Stocks Restantes
 
-El win rate por sí solo oculta la _calidad_ de las victorias: un agente que gana con 3 stocks restantes domina al oponente (_dominancia_), mientras que uno que gana con solo 1 stock restante sobrevivió por poco (_comeback_).
+El win rate por sí solo oculta la _calidad_ de las victorias. Un agente que gana con 3 stocks restantes domina al oponente (_dominancia_), mientras que uno que gana con solo 1 stock restante sobrevivió por poco (_comeback_).
 
 #block(
   radius: 5pt,
@@ -597,17 +597,17 @@ El win rate por sí solo oculta la _calidad_ de las victorias: un agente que gan
   )
 )
 
-_Dominancia_ (Dom%) = victorias con 3 stocks restantes / total de victorias. 100% = nunca pierde un stock; 0% = siempre gana por poco.
+_Dominancia_ (Dom%) = victorias con 3 stocks restantes / total de victorias. 100% equivale a nunca perder un stock. 0% equivale a ganar siempre por poco.
 
 *Observaciones clave*:
 
-- *Smesh Bot vs Random*: 100% dominancia -- el bot algorítmico domina a oponentes débiles sin perder stocks.
-- *A2C (GRU) vs QT-RR*: 100% win rate _y_ 100% dominancia -- el GRU destruye al Q-Table, nunca pierde un stock. Contrasta con el MLP que también gana 100% pero con 0% dominancia (todas las victorias con 1 stock).
-- *Curric+BC_reg vs Q-Table bots*: 100% win rate, 0% dominancia -- el agente necesita los 3 stocks para ganar. Contra Smesh Bot, en cambio, domina (60%).
+- *Smesh Bot vs Random*. 100% dominancia. El bot algorítmico domina a oponentes débiles sin perder stocks.
+- *A2C (GRU) vs QT-RR*. 100% win rate _y_ 100% dominancia. El GRU destruye al Q-Table, nunca pierde un stock. Contrasta con el MLP que también gana 100% pero con 0% dominancia (todas las victorias con 1 stock).
+- *Curric+BC_reg vs Q-Table bots*. 100% win rate, 0% dominancia. El agente necesita los 3 stocks para ganar. Contra Smesh Bot, en cambio, domina (60%).
 
 #figure(
   image("imgs/stock_dominance.svg", width: 100%),
-  caption: [Composición de victorias (3 stocks): barras apiladas por stocks restantes del agente ganador, agregado sobre todos los oponentes],
+  caption: [Composición de victorias (3 stocks). Barras apiladas por stocks restantes del agente ganador, agregado sobre todos los oponentes],
 )
 
 === Jerarquía de Fuerza
@@ -628,8 +628,8 @@ Los resultados establecen una jerarquía de fuerza clara:
     [A], [Curriculum+BC_reg], [100% vs todos en 3-stock, 0% dominancia vs Q-Table bots],
     [B], [A2C GRU curriculum], [100% dominancia vs QT-RR, pero 20% vs Smesh Bot],
     [C], [A2C Smesh-only (MLP)], [93% vs Smesh, 100% vs QT-RR (0% dom), 0% vs QT-Smesh],
-    [D], [Smesh Bot], [Supera a bots triviales; 0-2% vs Q-Table bots],
-    [E], [JEPA+Aux+BC], [6% vs Smesh Bot; incapaz contra Q-Table],
+    [D], [Smesh Bot], [Supera a bots triviales. 0-2% vs Q-Table bots],
+    [E], [JEPA+Aux+BC], [6% vs Smesh Bot. Incapaz contra Q-Table],
     [F], [Random/Chaser Bot], [Piso absoluto de desempeño],
   )
 )
@@ -638,18 +638,22 @@ Los resultados establecen una jerarquía de fuerza clara:
 
 El presente trabajo demuestra que la combinación de preentrenamiento JEPA con fine-tuning A2C constituye una arquitectura efectiva para agentes en entornos de combate competitivos de baja dimensionalidad. Los hallazgos principales son:
 
-- *El paradigma preentrenar-then-finetune (V-JEPA 2-AC) es válido en baja dimensionalidad*: congelar el codificador JEPA y entrenar solo la política con A2C produce resultados superiores a entrenar todo de forma conjunta.
+- *El paradigma preentrenar-then-finetune (V-JEPA 2-AC) es válido en baja dimensionalidad*. Congelar el codificador JEPA y entrenar solo la política con A2C produce resultados superiores a entrenar todo de forma conjunta.
 
-- *El warm-start progresivo es esencial*: cada mejora en el agente requiere inicializarse desde el mejor checkpoint anterior. Entrenar desde cero contra 5 oponentes simultáneos solo produce 3-23% contra Q-Table bots; el warm-start progresivo (7 fases) alcanza 100%.
+- *El warm-start progresivo es esencial*. Cada mejora en el agente requiere inicializarse desde el mejor checkpoint anterior. Entrenar desde cero contra 5 oponentes simultáneos solo produce 3-23% contra Q-Table bots. El warm-start progresivo (7 fases) alcanza 100%.
 
-- *El curriculum de oponentes es determinante*: el paso de 50% a 100% contra QTable-Smesh se logra exclusivamente reemplazando entrenamiento simultáneo por curriculum secuencial. No es un cambio de hiperparámetros sino de estrategia de entrenamiento.
+- *El curriculum de oponentes es determinante*. El paso de 50% a 100% contra QTable-Smesh se logra exclusivamente reemplazando entrenamiento simultáneo por curriculum secuencial. No es un cambio de hiperparámetros sino de estrategia de entrenamiento.
 
-- *La BC regularización estabiliza el aprendizaje multi-oponente*: sin BC reg, el agente olvida comportamientos expertos cuando se expone a oponentes nuevos ($lambda = 0.5$ sobre datos mirror-augmented de SmeshBot previene el olvido catastrófico).
+- *La BC regularización estabiliza el aprendizaje multi-oponente*. Sin BC reg, el agente olvida comportamientos expertos cuando se expone a oponentes nuevos ($lambda = 0.5$ sobre datos mirror-augmented de SmeshBot previene el olvido catastrófico).
 
-- *El edge-guarding es el cuello de botella principal*: todas las derrotas contra Smesh Bot se deben a fallos en la conversión de daño a KO durante edge-guarding, limitados por la distribución del dato experto.
+- *El edge-guarding es el cuello de botella principal*. Todas las derrotas contra Smesh Bot se deben a fallos en la conversión de daño a KO durante edge-guarding, limitados por la distribución del dato experto.
 
-- *El MPC latente complementa pero no reemplaza a A2C*: MPC logra 70% sin entrenamiento online, pero su incapacidad para planificar a largo plazo (5% en 3-stock) lo hace insuficiente como solución independiente.
+- *El MPC latente complementa pero no reemplaza a A2C*. MPC logra 70% sin entrenamiento online, pero su incapacidad para planificar a largo plazo (5% en 3-stock) lo hace insuficiente como solución independiente.
 
 == Recomendación Final
 
 El modelo elegido es `Curriculum+BC_reg A2C` con codificador JEPA congelado, 30 iteraciones, y 5 oponentes en curriculum. Este agente (checkpoint `best_all_opp.pt`, 36,100 parámetros) es el único que derrota a todos los oponentes de evaluación en partidas de 3 stocks, con tasas de victoria de 96-100%.
+
+---
+
+Herramientas de IA utilizadas: Claude (generación de código de entrenamiento, evaluación y scripts de visualización), GPT-4o (revisión de arquitectura JEPA y diseño de recompensas).
