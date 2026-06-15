@@ -26,3 +26,4 @@ replays/
 
 # ctx knowledge graph (sensitive data)
 .ctx/
+ctx.json
