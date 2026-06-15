@@ -273,7 +273,7 @@ La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado 
       node((0,2), nd([$z_t$], [64-dim]), fill: rgb("E1BEE7")),
       node((1,2), nd([PolicyHead], [64>64>4, 4.4K]), fill: rgb("BBDEFB")),
       node((1,3), nd([$pi(a|s)$], [4 Bernoullis]), fill: rgb("E1BEE7")),
-      node((2,3), nd([$V(s)$], [estimacion de valor]), fill: rgb("E1BEE7")),
+      node((2,3), nd([$V(s)$], [estimación de valor]), fill: rgb("E1BEE7")),
       node((3,2), nd([DenseReward], [15+ signals]), fill: rgb("F8BBD0")),
       node((3,3), nd([BC Reg], [lambda=0.5]), fill: rgb("F8BBD0")),
       node((3,4), nd([Currículum], [5 opponents]), fill: rgb("F8BBD0")),
