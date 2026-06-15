@@ -403,7 +403,7 @@ La evolución del agente A2C sigue una cadena de warm-starts donde cada hito abo
     [1. BC base], [Clonación de comportamiento sobre codificador JEPA congelado], [`jepa_aux_bc_frozen.pt`],
     [2. A2C Smesh-only], [A2C contra Smesh Bot. Win rate 93% en 3-stock], [`online_a2c_aerial/best.pt`],
     [3. A2C currículum (GRU)], [Codificador GRU + currículum vs Smesh y Q-Table. 100% dominancia vs QT-RR, pero 20% vs Smesh], [`v2_a2c_gru_curriculum/best.pt`],
-    [4. Curriculum+BC_reg (MLP)], [Currículum secuencial (5 oponentes) + BC reg. 100% vs todos en 3-stock], [`best_all_opp.pt`],
+    [4. `Curriculum+BC_reg` (MLP)], [Currículum secuencial (5 oponentes) + BC reg. 100% vs todos en 3-stock], [`best_all_opp.pt`],
   )
 )
 
@@ -422,7 +422,7 @@ La evolución del agente A2C sigue una cadena de warm-starts donde cada hito abo
     [JEPA+Aux+BC (hito 1)], [--], [--], [6%], [0%], [0%],
     [A2C Smesh-only (hito 2)], [100%], [100%], [93%], [100%], [0%],
     [A2C currículum (GRU, hito 3)], [90%], [100%], [20%], [100%], [0%],
-    [*Curriculum+BC_reg (hito 4)*], [*100%*], [*100%*], [*96%*], [*100%*], [*100%*],
+    [*`Curriculum+BC_reg` (hito 4)*], [*100%*], [*100%*], [*96%*], [*100%*], [*100%*],
   )
 )
 
@@ -542,7 +542,7 @@ El `QTableBot` entrenado supera consistentemente al `SmeshBot` algorítmico (100
 - *QTable-RR*. Entrenado contra Random Bot, con tabla Q explotable.
 - *QTable-Smesh*. Entrenado contra Smesh Bot, con tabla Q más robusta.
 
-Resultados de A2C vs QTableBot antes y después de currículum:
+Resultados de A2C vs `QTableBot` antes y después de currículum:
 
 #block(
   radius: 5pt,
@@ -686,7 +686,7 @@ Cada _hito_ representa el mejor resultado alcanzado por cada familia de modelos 
     [JEPA+Aux+BC], [--], [--], [6%], [0%], [0%],
     [A2C Smesh-only (MLP)], [100%], [100%], [93%], [100%], [0%],
     [A2C currículum (GRU)], [90%], [100%], [20%], [100%], [0%],
-    [*Curriculum+BC_reg (MLP)*], [*100%*], [*100%*], [*96%*], [*100%*], [*100%*],
+    [*`Curriculum+BC_reg` (MLP)*], [*100%*], [*100%*], [*96%*], [*100%*], [*100%*],
   )
 )
 
@@ -698,7 +698,7 @@ _Leyenda_. `--` indica combate espejo. 50 partidas por celda.
 - *QTable-RR $->$ JEPA+Aux+BC*: La clonación de comportamiento sin entrenamiento online es incapaz de replicar el desempeño del Q-Table. El BC solo logra 6% vs Smesh Bot (vs 100% del Q-Table). La ventaja del Q-Table es que aprende _durante_ el juego. El BC solo imita pero no adapta.
 - *JEPA+BC $->$ A2C Smesh-only*: El paso de offline a online es el salto más grande: 6% $->$ 93% vs Smesh Bot. El fine-tuning A2C sobre el codificador JEPA congelado añade adaptabilidad que el BC solo no tiene. Sin embargo, el agente solo vence a un oponente a la vez (0% vs Q-Table bots).
 - *A2C Smesh-only $->$ A2C currículum (GRU)*: El codificador GRU captura dependencias temporales y logra 100% vs QTable-RR con dominancia total (3 stocks restantes), pero es débil vs Smesh Bot (20%). El MLP es mejor vs Smesh (93% vs 20%). El GRU es mejor vs QTable-RR (100% dominancia vs 0%). Son perfiles complementarios.
-- *A2C $->$ Curriculum+BC_reg (MLP)*. La combinación de BC regularización + currículum secuencial sobre el MLP completa la conquista. El agente vence a los 5 oponentes, incluyendo QTable-Smesh (0% $->$ 100%). Cada oponente se domina _completamente_ antes de avanzar al siguiente.
+- *A2C $->$ `Curriculum+BC_reg` (MLP)*. La combinación de BC regularización + currículum secuencial sobre el MLP completa la conquista. El agente vence a los 5 oponentes, incluyendo QTable-Smesh (0% $->$ 100%). Cada oponente se domina _completamente_ antes de avanzar al siguiente.
 
 === Composición de Victorias por Stocks Restantes
 
@@ -754,7 +754,7 @@ Los resultados establecen una jerarquía de fuerza clara:
     columns: (1fr, 2fr, 5fr),
     table.header(hc[Tier], hc[Agente], hc[Descripción]),
     [S], [QTable-RR], [Domina a todos. 504 estados + Q-learning online son suficientes],
-    [A], [Curriculum+BC_reg], [100% vs todos en 3-stock, 0% dominancia vs Q-Table bots],
+    [A], [`Curriculum+BC_reg`], [100% vs todos en 3-stock, 0% dominancia vs Q-Table bots],
     [B], [A2C GRU currículum], [100% dominancia vs QT-RR, pero 20% vs Smesh Bot],
     [C], [A2C Smesh-only (MLP)], [93% vs Smesh, 100% vs QT-RR (0% dom), 0% vs QT-Smesh],
     [D], [Smesh Bot], [Supera a bots triviales. 0-2% vs Q-Table bots],
