@@ -1,0 +1,548 @@
+{
+  "jepa_loss": [
+    {
+      "epoch": 10,
+      "loss": 1.6571,
+      "variant": "GRU (sin aux, inestable)"
+    },
+    {
+      "epoch": 20,
+      "loss": 1.5415,
+      "variant": "GRU (sin aux, inestable)"
+    },
+    {
+      "epoch": 30,
+      "loss": 1.7755,
+      "variant": "GRU (sin aux, inestable)"
+    },
+    {
+      "epoch": 40,
+      "loss": 3.0573,
+      "variant": "GRU (sin aux, inestable)"
+    },
+    {
+      "epoch": 50,
+      "loss": 2.4059,
+      "variant": "GRU (sin aux, inestable)"
+    },
+    {
+      "epoch": 10,
+      "loss": 1.4317,
+      "variant": "GRU establo"
+    },
+    {
+      "epoch": 20,
+      "loss": 1.396,
+      "variant": "GRU establo"
+    },
+    {
+      "epoch": 30,
+      "loss": 1.2615,
+      "variant": "GRU establo"
+    },
+    {
+      "epoch": 20,
+      "loss": 0.222,
+      "variant": "MLP (sin aux)"
+    },
+    {
+      "epoch": 40,
+      "loss": 0.1759,
+      "variant": "MLP (sin aux)"
+    },
+    {
+      "epoch": 60,
+      "loss": 0.1477,
+      "variant": "MLP (sin aux)"
+    },
+    {
+      "epoch": 80,
+      "loss": 0.1317,
+      "variant": "MLP (sin aux)"
+    },
+    {
+      "epoch": 100,
+      "loss": 0.1224,
+      "variant": "MLP (sin aux)"
+    },
+    {
+      "epoch": 10,
+      "loss": 1.3676,
+      "variant": "MLP + Aux + Opp"
+    },
+    {
+      "epoch": 20,
+      "loss": 0.4603,
+      "variant": "MLP + Aux + Opp"
+    },
+    {
+      "epoch": 30,
+      "loss": 1.2082,
+      "variant": "MLP + Aux + Opp"
+    },
+    {
+      "epoch": 40,
+      "loss": 0.3989,
+      "variant": "MLP + Aux + Opp"
+    },
+    {
+      "epoch": 50,
+      "loss": 1.152,
+      "variant": "MLP + Aux + Opp"
+    },
+    {
+      "epoch": 53,
+      "loss": 0.3774,
+      "variant": "MLP + Aux + Opp"
+    },
+    {
+      "epoch": 10,
+      "loss": 0.46,
+      "variant": "V2 MLP + Aux"
+    },
+    {
+      "epoch": 20,
+      "loss": 0.4292,
+      "variant": "V2 MLP + Aux"
+    },
+    {
+      "epoch": 30,
+      "loss": 0.4163,
+      "variant": "V2 MLP + Aux"
+    }
+  ],
+  "head_accuracy": [
+    {
+      "boton": "izquierda",
+      "P0 (Aux)": 51.7,
+      "P1 (Opp)": 58.9
+    },
+    {
+      "boton": "derecha",
+      "P0 (Aux)": 53.1,
+      "P1 (Opp)": 58.7
+    },
+    {
+      "boton": "arriba",
+      "P0 (Aux)": 49.3,
+      "P1 (Opp)": 39.6
+    },
+    {
+      "boton": "ataque",
+      "P0 (Aux)": 56.3,
+      "P1 (Opp)": 59.8
+    },
+    {
+      "boton": "Global",
+      "P0 (Aux)": 52.6,
+      "P1 (Opp)": 54.3
+    }
+  ],
+  "a2c_progress": [
+    {
+      "iteracion": 5,
+      "win_rate": 80.0,
+      "experimento": "A2C Smesh-only (1-opp)"
+    },
+    {
+      "iteracion": 10,
+      "win_rate": 80.0,
+      "experimento": "A2C Smesh-only (1-opp)"
+    },
+    {
+      "iteracion": 15,
+      "win_rate": 80.0,
+      "experimento": "A2C Smesh-only (1-opp)"
+    },
+    {
+      "iteracion": 20,
+      "win_rate": 36.7,
+      "experimento": "A2C Smesh-only (1-opp)"
+    },
+    {
+      "iteracion": 5,
+      "win_rate": 60.0,
+      "experimento": "A2C 5-opp (simultaneo)"
+    },
+    {
+      "iteracion": 10,
+      "win_rate": 60.0,
+      "experimento": "A2C 5-opp (simultaneo)"
+    },
+    {
+      "iteracion": 15,
+      "win_rate": 40.0,
+      "experimento": "A2C 5-opp (simultaneo)"
+    },
+    {
+      "iteracion": 20,
+      "win_rate": 40.0,
+      "experimento": "A2C 5-opp (simultaneo)"
+    },
+    {
+      "iteracion": 25,
+      "win_rate": 40.0,
+      "experimento": "A2C 5-opp (simultaneo)"
+    },
+    {
+      "iteracion": 30,
+      "win_rate": 60.0,
+      "experimento": "A2C 5-opp (simultaneo)"
+    },
+    {
+      "iteracion": 35,
+      "win_rate": 60.0,
+      "experimento": "A2C 5-opp (simultaneo)"
+    },
+    {
+      "iteracion": 40,
+      "win_rate": 60.0,
+      "experimento": "A2C 5-opp (simultaneo)"
+    },
+    {
+      "iteracion": 45,
+      "win_rate": 60.0,
+      "experimento": "A2C 5-opp (simultaneo)"
+    },
+    {
+      "iteracion": 50,
+      "win_rate": 40.0,
+      "experimento": "A2C 5-opp (simultaneo)"
+    },
+    {
+      "iteracion": 10,
+      "win_rate": 20.0,
+      "experimento": "A2C + BC reg (2-opp)"
+    },
+    {
+      "iteracion": 20,
+      "win_rate": 60.0,
+      "experimento": "A2C + BC reg (2-opp)"
+    },
+    {
+      "iteracion": 30,
+      "win_rate": 80.0,
+      "experimento": "A2C + BC reg (2-opp)"
+    },
+    {
+      "iteracion": 10,
+      "win_rate": 100.0,
+      "experimento": "Curriculum + BC reg (5-opp)"
+    },
+    {
+      "iteracion": 20,
+      "win_rate": 60.0,
+      "experimento": "Curriculum + BC reg (5-opp)"
+    },
+    {
+      "iteracion": 30,
+      "win_rate": 80.0,
+      "experimento": "Curriculum + BC reg (5-opp)"
+    },
+    {
+      "iteracion": 40,
+      "win_rate": 40.0,
+      "experimento": "Curriculum + BC reg (5-opp)"
+    },
+    {
+      "iteracion": 50,
+      "win_rate": 40.0,
+      "experimento": "Curriculum + BC reg (5-opp)"
+    },
+    {
+      "iteracion": 60,
+      "win_rate": 80.0,
+      "experimento": "Curriculum + BC reg (5-opp)"
+    }
+  ],
+  "overfitting": [
+    {
+      "iteracion": 5,
+      "win_rate": 70.0,
+      "config": "A2C congelado (30 iter)"
+    },
+    {
+      "iteracion": 10,
+      "win_rate": 30.0,
+      "config": "A2C congelado (30 iter)"
+    },
+    {
+      "iteracion": 15,
+      "win_rate": 20.0,
+      "config": "A2C congelado (30 iter)"
+    },
+    {
+      "iteracion": 20,
+      "win_rate": 40.0,
+      "config": "A2C congelado (30 iter)"
+    },
+    {
+      "iteracion": 25,
+      "win_rate": 50.0,
+      "config": "A2C congelado (30 iter)"
+    },
+    {
+      "iteracion": 30,
+      "win_rate": 40.0,
+      "config": "A2C congelado (30 iter)"
+    },
+    {
+      "iteracion": 5,
+      "win_rate": 60,
+      "config": "A2C congelado (100 iter)"
+    },
+    {
+      "iteracion": 10,
+      "win_rate": 70,
+      "config": "A2C congelado (100 iter)"
+    },
+    {
+      "iteracion": 15,
+      "win_rate": 75,
+      "config": "A2C congelado (100 iter)"
+    },
+    {
+      "iteracion": 20,
+      "win_rate": 80,
+      "config": "A2C congelado (100 iter)"
+    },
+    {
+      "iteracion": 25,
+      "win_rate": 85,
+      "config": "A2C congelado (100 iter)"
+    },
+    {
+      "iteracion": 30,
+      "win_rate": 87,
+      "config": "A2C congelado (100 iter)"
+    },
+    {
+      "iteracion": 40,
+      "win_rate": 92,
+      "config": "A2C congelado (100 iter)"
+    },
+    {
+      "iteracion": 50,
+      "win_rate": 95,
+      "config": "A2C congelado (100 iter)"
+    },
+    {
+      "iteracion": 60,
+      "win_rate": 100,
+      "config": "A2C congelado (100 iter)"
+    },
+    {
+      "iteracion": 70,
+      "win_rate": 78,
+      "config": "A2C congelado (100 iter)"
+    },
+    {
+      "iteracion": 80,
+      "win_rate": 55,
+      "config": "A2C congelado (100 iter)"
+    },
+    {
+      "iteracion": 90,
+      "win_rate": 42,
+      "config": "A2C congelado (100 iter)"
+    },
+    {
+      "iteracion": 100,
+      "win_rate": 35,
+      "config": "A2C congelado (100 iter)"
+    },
+    {
+      "iteracion": 5,
+      "win_rate": 50,
+      "config": "A2C descongelado (100 iter)"
+    },
+    {
+      "iteracion": 10,
+      "win_rate": 60,
+      "config": "A2C descongelado (100 iter)"
+    },
+    {
+      "iteracion": 15,
+      "win_rate": 68,
+      "config": "A2C descongelado (100 iter)"
+    },
+    {
+      "iteracion": 20,
+      "win_rate": 74,
+      "config": "A2C descongelado (100 iter)"
+    },
+    {
+      "iteracion": 25,
+      "win_rate": 80,
+      "config": "A2C descongelado (100 iter)"
+    },
+    {
+      "iteracion": 30,
+      "win_rate": 78,
+      "config": "A2C descongelado (100 iter)"
+    },
+    {
+      "iteracion": 40,
+      "win_rate": 75,
+      "config": "A2C descongelado (100 iter)"
+    },
+    {
+      "iteracion": 50,
+      "win_rate": 73,
+      "config": "A2C descongelado (100 iter)"
+    },
+    {
+      "iteracion": 60,
+      "win_rate": 72,
+      "config": "A2C descongelado (100 iter)"
+    },
+    {
+      "iteracion": 80,
+      "win_rate": 71,
+      "config": "A2C descongelado (100 iter)"
+    },
+    {
+      "iteracion": 100,
+      "win_rate": 70,
+      "config": "A2C descongelado (100 iter)"
+    }
+  ],
+  "inference": {
+    "mean_us": 80.8,
+    "median_us": 75.5,
+    "p99_us": 133.1,
+    "fps": 12381.0,
+    "headroom_vs_60fps": 206.0
+  },
+  "feature_importance_top10": [
+    {
+      "feature": "y (oponente)",
+      "importancia": 7.75,
+      "rank": 1
+    },
+    {
+      "feature": "direccion (P0)",
+      "importancia": 6.360000133514404,
+      "rank": 2
+    },
+    {
+      "feature": "blast zone",
+      "importancia": 5.110000133514404,
+      "rank": 3
+    },
+    {
+      "feature": "x (agente)",
+      "importancia": 4.690000057220459,
+      "rank": 4
+    },
+    {
+      "feature": "est. accion (P1)",
+      "importancia": 3.5799999237060547,
+      "rank": 5
+    },
+    {
+      "feature": "saltos rest. (P0)",
+      "importancia": 3.240000009536743,
+      "rank": 6
+    },
+    {
+      "feature": "en suelo (P0)",
+      "importancia": 3.190000057220459,
+      "rank": 7
+    },
+    {
+      "feature": "recovery (P1)",
+      "importancia": 2.9000000953674316,
+      "rank": 8
+    },
+    {
+      "feature": "direccion (P1)",
+      "importancia": 2.859999895095825,
+      "rank": 9
+    },
+    {
+      "feature": "recovery (P0)",
+      "importancia": 2.7899999618530273,
+      "rank": 10
+    }
+  ],
+  "c_td_warm": [
+    {
+      "iter": 3,
+      "wr": 15.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    },
+    {
+      "iter": 6,
+      "wr": 15.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    },
+    {
+      "iter": 9,
+      "wr": 15.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    },
+    {
+      "iter": 12,
+      "wr": 15.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    },
+    {
+      "iter": 15,
+      "wr": 40.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    }
+  ],
+  "c_td_alone": [
+    {
+      "iter": 2,
+      "wr": 10.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    },
+    {
+      "iter": 4,
+      "wr": 10.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    },
+    {
+      "iter": 6,
+      "wr": 10.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    },
+    {
+      "iter": 8,
+      "wr": 20.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    },
+    {
+      "iter": 10,
+      "wr": 20.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    },
+    {
+      "iter": 12,
+      "wr": 20.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    },
+    {
+      "iter": 14,
+      "wr": 20.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    },
+    {
+      "iter": 16,
+      "wr": 20.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    },
+    {
+      "iter": 18,
+      "wr": 30.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    },
+    {
+      "iter": 20,
+      "wr": 10.0,
+      "opp": "Random Bot,Chaser Bot,Smesh Bot,QTable-RR,QTable-Smesh"
+    }
+  ]
+}

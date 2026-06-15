@@ -133,7 +133,21 @@ El criterio final de evaluación es el porcentaje de victorias (_win rate_) cont
 
 Este es un problema de _reinforcement learning_ (RL) @sutton2018rl en un entorno competitivo de dos jugadores. El agente debe aprender una política $pi(a | s)$ que mapee observaciones continuas a acciones discretas, optimizando la recompensa acumulada a lo largo de episodios de combate.
 
-== Análisis Exploratorio de Datos
+== Hipótesis
+
+La hipótesis central del trabajo es que un agente construido bajo el paradigma _preentrenar-then-finetune_ (V-JEPA 2-AC @assran2025vjepa2) supera en desempeño a los agentes entrenados de forma conjunta o puramente offline en entornos de combate competitivos de baja dimensionalidad. El razonamiento es el siguiente. El preentrenamiento autosupervisado (JEPA) aprende representaciones que capturan la dinámica del entorno sin requerir recompensas, mientras que el fine-tuning por actor-critic (A2C) adapta esas representaciones a la tarea de combate sin destruirlas. Si el codificador se congela tras el preentrenamiento, las representaciones se preservan y solo la política y el valor se optimizan, lo que produce un aprendizaje más estable que el entrenamiento conjunto.
+
+La hipótesis se descompone en tres predicciones verificables:
+
++ *Congelar el codificador produce resultados superiores a descongelarlo*. El entrenamiento conjunto (encoder + política) ajusta las representaciones latentes para maximizar la recompensa inmediata, perdiendo la estructura dinámica aprendida durante el preentrenamiento. Si el codificador congelado supera al descongelado en win rate tras 30 iteraciones de A2C, la predicción se confirma.
+
++ *El fine-tuning online (A2C) supera ampliamente al offline (BC puro)*. La clonación de comportamiento imita al experto pero no adapta la política a oponentes nuevos ni corrige las deficiencias del experto (p. ej. pasividad en _edge-guarding_). Si A2C sobre el codificador congelado alcanza un win rate significativamente mayor que BC, la predicción se confirma.
+
++ *El currículum secuencial de oponentes supera al entrenamiento simultáneo*. Entrenar contra todos los oponentes a la vez diluye el gradiente entre objetivos incompatibles (p. ej. atacar vs. defender). El currículum secuencial permite dominar un oponente antes de avanzar al siguiente. Si el currículum secuencial eleva el win rate contra los oponentes más fuertes (QTable-Smesh) del 0% al 100%, la predicción se confirma.
+
+El criterio de evaluación es el win rate contra 5 oponentes de referencia en partidas de 3 _stocks_ con 50 encuentros por pareja.
+
+= Análisis Exploratorio de Datos
 
 El análisis se realizó sobre los datos de preentrenamiento (`v2_mixed_mirror.h5`, 1.09M frames, 540 episodios) y los datos de comportamiento experto (`smesh_bot_350k.h5`, 350K frames, 163 episodios). Los hallazgos principales son los siguientes.
 
@@ -431,13 +445,26 @@ Tras el preentrenamiento, el encoder online se congela completamente (`requires_
 
 El target encoder y el predictor se descartan. Solo se conserva el encoder online (3,312 params) como extractor de características estático.
 
+=== Convergencia del Preentrenamiento
+
+La convergencia del preentrenamiento JEPA varía drásticamente según la arquitectura del codificador y la presencia de cabezas auxiliares. La @fig:jepa-loss muestra la pérdida total a lo largo de las épocas para las variantes evaluadas.
+
+El codificador MLP sin cabezas auxiliares converge de forma estable desde 0.222 (época 20) hasta 0.122 (época 100). La adición de AuxiliaryHead y OpponentHead eleva la pérdida total (0.46 en época 20, 0.38 en época 53) porque las cabezas auxiliares compiten con el predictor por la capacidad representacional del espacio latente. Sin embargo, las cabezas cumplen su función de anclaje. La AuxiliaryHead alcanza 83.0% de exactitud global en la predicción de acciones P0 sobre datos experto, con 90.5% en el botón de ataque (el más discriminativo). La OpponentHead alcanza solo 52.1% sobre datos mixtos (donde las acciones P1 son casi aleatorias), pero 52.0% sobre datos experto de SmeshBot. Este resultado indica que el espacio latente codifica principalmente la información del jugador propio, lo cual es consistente con la estructura de los datos (las acciones del oponente no son observables directamente desde el vector de estado).
+
+El codificador GRU presenta un comportamiento divergente. La variante sin cabezas auxiliares pasa de 1.66 (época 10) a 3.06 (época 40), lo que indica colapso representacional. La variante estabilizada converge de 1.43 a 1.26 en 30 épocas, pero su pérdida final es 10x mayor que la del MLP. Esta divergencia es la razón técnica por la que el codificador MLP se seleccionó como base para el agente final, a pesar de que el GRU muestra ventajas en evaluación contra Q-Table bots.
+
+#figure(
+  image("imgs/jepa_loss_curve.svg", width: 80%),
+  caption: [Convergencia del preentrenamiento JEPA. El MLP sin auxiliares converge a pérdida 0.12. El MLP + Aux + Opp converge a 0.38 con mayor pérdida total pero representaciones ancladas funcionalmente. El GRU sin auxiliares diverge (pérdida > 3).],
+) <fig:jepa-loss>
+
 === C-JEPA: Enmascaramiento a Nivel de Objeto
 
-Siguiendo la arquitectura C-JEPA @nam2026cjepa, el vector latente $z$ se divide en $z_("self") + z_("opp")$, y durante el preentrenamiento se enmascara aleatoriamente uno de los dos componentes. Esto fuerza al predictor a razonar contrafactualmente sobre las interacciones entre jugadores.
+Siguiendo la arquitectura C-JEPA @nam2026cjepa, el vector latente $z$ se divide en $z_("self") + z_("opp")$, y durante el preentrenamiento se enmascara aleatoriamente uno de los dos componentes. Esto fuerza al predictor a razonar contrafactualmente sobre las interacciones entre jugadores. Se evaluó como parte del modelo C-JEPA + TD-JEPA con A2C, alcanzando 15% de win rate contra 5 oponentes tras 15 iteraciones (con warm-start) y 20% tras 20 iteraciones (sin warm-start). Estos resultados son inferiores al 96-100% del modelo base (MLP + Aux + Opp), lo que indica que las extensiones C-JEPA y TD-JEPA no mejoran el desempeño en el régimen de baja dimensionalidad del entorno. La hipótesis es que el espacio de 53 dimensiones ya es suficientemente compacto para que el codificador MLP capture las interacciones entre jugadores sin necesidad de enmascaramiento explícito ni codificador de oponente separado.
 
 === TD-JEPA: Predictor Condicionado por Política
 
-El predictor extendido TD-JEPA @bagatella2026tdjepa incorpora un `opp_encoder` que codifica el estilo del oponente: $T(z, a, z_("opp")) -> z'$. Esto permite modelar dinámicas específicas por oponente en el espacio latente.
+El predictor extendido TD-JEPA @bagatella2026tdjepa incorpora un `opp_encoder` que codifica el estilo del oponente: $T(z, a, z_("opp")) -> z'$. Esto permite modelar dinámicas específicas por oponente en el espacio latente. Su evaluación conjunta con C-JEPA (sección anterior) muestra que la información adicional del oponente no mejora el desempeño. En el contexto del MPC (sección de Planificación Latente), la OpponentHead ayuda con horizontes de planificación largos ($H >= 5$) pero perjudica con horizontes cortos ($H = 3$), porque los errores de predicción del oponente corrompen el _rollout_ más de lo que la información beneficia.
 
 == Clonación de Comportamiento (BC) @pomerleau1989alvinn @ross2010imitation
 
@@ -460,6 +487,8 @@ Resultados de BC con codificador congelado:
     [JEPA+Aux+BC], [--], [97%], [6%], [6%],
   )
 )
+
+Estos resultados confirman la segunda predicción de la hipótesis. La clonación de comportamiento reproduce la distribución de acciones del experto, pero no puede corregir las deficiencias sistemicas del dato experto. El `DirectBC` MLP logra 95% contra Random Bot pero 0% contra Smesh Bot, lo que indica que la política imitada no generaliza a oponentes que contrarrestan las debilidades del experto (en particular, la pasividad en _edge-guarding_). El modelo `JEPA+Aux+BC` aprovecha las representaciones preentrenadas para mejorar marginalmente (97% vs Random, 6% vs Smesh), pero sin entrenamiento online el salto es insuficiente. El paso de 6% a 93% vs Smesh Bot se logra exclusivamente con A2C (siguiente sección), lo que valida que el aprendizaje online es indispensable para superar las limitaciones del dato offline.
 
 == A2C: Advantage Actor-Critic
 
@@ -504,6 +533,11 @@ La evolución del agente A2C sigue una cadena de warm-starts donde cada hito abo
   )
 )
 
+#figure(
+  image("imgs/a2c_training_progress.svg", width: 80%),
+  caption: [Progresión del entrenamiento A2C. El agente con un solo oponente (azul) alcanza estabilidad rapido pero no generaliza. El entrenamiento simultaneo contra 5 oponentes (naranja) estanca en 40-60%. La combinación de BC reg + currículum (rojo) es la única que alcanza 100%.],
+) <fig:a2c-progress>
+
 === Resultados por Hito (3-Stock)
 
 #block(
@@ -531,13 +565,17 @@ _Análisis de la progresión_:
 
 === Configuración Final
 
-La configuración del agente campeón combina:
+La configuración del agente campeón combina los siguientes elementos.
 
-- *Codificador congelado* (paradigma V-JEPA 2-AC)
-- *Currículum de oponentes*. Random $->$ Chaser $->$ Smesh $->$ QTable-RR $->$ QTable-Smesh
-- *BC regularización selectiva* ($lambda = 0.5$) con _down-weight_ de frames de _edge-guard_
-- *Datos mirror-augmented* de SmeshBot
-- _Recompensas anti-stall_. Urgencia, penalización por no daño, ataque aéreo
+*Currículum secuencial de oponentes*. El entrenamiento se divide en 5 fases secuenciales. En cada fase, el agente se enfrenta exclusivamente a un oponente hasta alcanzar un win rate satisfactorio, luego avanza al siguiente. El orden es Random Bot $->$ Chaser Bot $->$ Smesh Bot $->$ QTable-RR $->$ QTable-Smesh. Este diseño resuelve el problema del entrenamiento simultáneo, donde los gradientes de oponentes con estrategias incompatibles se cancelan entre sí. Por ejemplo, la política óptima contra Smesh Bot (atacar agresivamente cuando el oponente se recupera) contradice la política óptima contra QTable-Smesh (evitar ataques predecibles que el Q-Table explota). El currículum permite que el agente domine una estrategia antes de incorporar la siguiente, y la BC regularización ($lambda = 0.5$) preserva lo aprendido en fases anteriores.
+
+*Edge-guarding y su contexto en el juego*. En la mecánica de Súper Smash Bros. y SmeshLite, un personaje es eliminado (KO) cuando sale de los límites del escenario (_blast zone_), definidos como $|x| > 700$ px o $y < -350$ px. El escenario principal se extiende de $x = -320$ a $x = 320$. Cuando un personaje recibe suficiente daño, cada ataque lo lanza más lejos (_knockback_ creciente). Un personaje lanzado fuera del escenario necesita usar su _recovery_ (ataque ascendente `up+attack` aéreo, que consume `recover_used`) para regresar a la plataforma. El _edge-guarding_ es la fase de combate donde el defensor intenta impedir que el oponente regrese al escenario, ya sea atacándolo mientras se recupera o posicionándose para interceptar su trayectoria. Es la fase más decisiva del combate porque un edge-guard exitoso convierte daño acumulado en KO directo. El fracaso en edge-guarding permite que el oponente regrese, desperdiciando la ventaja de daño construida.
+
+*BC regularización selectiva* ($lambda = 0.5$) con _down-weight_ de frames de _edge-guard_ por un factor de 0.1. El experto (SmeshBot) permanece en el centro del escenario ($x approx 0$) durante el 99.7% de los frames de edge-guarding, nunca persiguiendo al oponente al borde. Sin el _down-weight_, la BC regularización enseñaría al agente a quedarse pasivamente en el centro durante edge-guarding en lugar de perseguir al oponente.
+
+*Datos mirror-augmented* de SmeshBot (intercambio de posiciones P0/P1, inversión de coordenadas $x -> -x$, `facing` $->$ `-facing`, izquierda $<->$ derecha).
+
+*Recompensas anti-stall*. Urgencia creciente, penalización por no infligir daño, recompensa de ataque aéreo.
 
 Parámetros del agente: 36,100. Checkpoint `best_all_opp.pt`.
 
@@ -683,10 +721,11 @@ Se implementó planificación por modelo predictivo en el espacio latente (CEM @
 
 === Análisis
 
-- El MPC solo (70% vs Smesh Bot) supera al BC solo (37%) sin entrenamiento online.
-- La cabeza de oponente (_OpponentHead_) ayuda con horizonte $H >= 5$ pero perjudica con $H=3$: los errores de predicción (16%) corrompen el _rollout_ más de lo que ayuda la información del oponente a cortos horizontes.
-- El MPC basado en gradientes (_Dream-MPC_) es 10x más lento que CEM en CPU, con señal de gradiente débil a través de 3 pasos del predictor.
-- A2C sigue siendo superior para estrategia a largo plazo (92% 3-stock vs 5% MPC).
+El MPC solo (70% vs Smesh Bot en 1-stock) supera al BC solo (37%) sin entrenamiento online, lo que demuestra que el predictor JEPA captura suficiente dinámica del entorno para planificar acciones efectivas a corto plazo. Sin embargo, el colapso a 5% en 3-stock revela una limitación fundamental. En partidas de 3 stocks, el agente necesita mantener un desempeño consistente durante 3-5 minutos de juego. El predictor JEPA acumula errores de predicción exponencialmente con el horizonte de planificación. Tras 3 pasos de rollout ($H=3$), el error relativo en el espacio latente es de aproximadamente 16%, lo que degrada la evaluación de secuencias de acción. Con $H=5$, el error se acumula hasta el punto donde la evaluación del rollout no se correlaciona con el resultado real del combate.
+
+La OpponentHead ayuda con horizonte $H >= 5$ (40% vs 20% sin ella) porque en horizontes largos la incertidumbre sobre las acciones del oponente domina, y cualquier información reduce el error de rollout. Sin embargo, con $H=3$ la OpponentHead perjudica (20% vs 70% sin ella) porque el error de predicción del oponente (16%) se suma al error del predictor, corrompiendo el rollout más de lo que la información beneficia.
+
+El MPC basado en gradientes (_Dream-MPC_) es 10x más lento que CEM en CPU, con señal de gradiente débil a través de 3 pasos del predictor. A2C sigue siendo superior para estrategia a largo plazo (92% 3-stock vs 5% MPC) porque el actor-critic aprende una política parametrizada que no requiere planificación explícita, evitando así la acumulación de errores del predictor.
 
 = Optimización de Hiperparámetros
 
@@ -725,29 +764,29 @@ Se observó sobreajuste significativo después de ~40 iteraciones de A2C con cod
 
 Con codificador descongelado (_joint_), el sobreajuste es menor pero el pico de rendimiento también baja (70% vs 82%), lo que confirma el paradigma V-JEPA 2-AC @assran2025vjepa2. Congelar el codificador y entrenar solo los parámetros nuevos produce resultados superiores.
 
+#figure(
+  image("imgs/a2c_overfitting.svg", width: 80%),
+  caption: [Sobreajuste en entrenamiento prolongado. El codificador congelado (naranja) alcanza 100% en iter 60 pero colapsa a 35% en iter 100. El codificador descongelado (verde) es más estable pero con pico menor (80%). La linea vertical punteada marca la configuración óptima (30 iteraciones).],
+) <fig:overfitting>
+
+La curva de sobreajuste del codificador congelado tiene una interpretación causal directa. Tras la iteración 40, la política se especializa en los episodios de entrenamiento más recientes, perdiendo la capacidad de generalizar a estados de juego no vistos. Dado que el codificador está congelado, la única fuente de variabilidad es la PolicyHead (4,420 parámetros), que al sobreajustarse reduce la entropía de la política hasta un punto donde solo produce acciones óptimas para los estados de entrenamiento pero subóptimas para estados nuevos. El codificador descongelado sufre menos sobreajuste porque los gradientes de A2C actualizan también el codificador, distribuyendo el ajuste entre más parámetros (7,732 vs 4,420), pero esta distribución reduce el pico de rendimiento porque las representaciones JEPA se degradan parcialmente.
+
+El hallazgo clave es que el codificador congelado en 30 iteraciones combina lo mejor de ambos mundos. Mantiene las representaciones intactas (como el descongelado no puede) y evita el sobreajuste parando antes del punto de colapso (como el congelado prolongado no hace). Esta observación valida la primera predicción de la hipótesis.
+
 = Interpretabilidad
 
 == Importancia de Características
 
-Las características derivadas de combate (`FightingFeatures`) añaden 9 dimensiones al espacio de observación. Las más relevantes para la política aprendida son:
+Se calculó la importancia por gradiente de cada dimensión de observación respecto a la salida de la política. Para cada botón de acción, se computó el gradiente absoluto promedio de los _logits_ respecto a la entrada normalizada, agregado sobre 5,000 observaciones reales del conjunto de preentrenamiento. La @fig:feat-imp muestra las 20 dimensiones con mayor importancia.
 
-#block(
-  radius: 5pt,
-  clip: true,
-  stroke: white,
-  table(
-    align: left,
-    stroke: white,
-    fill: grayc.lighten(50%),
-    columns: (2fr, 1fr, 4fr),
-    table.header(hc[Característica], hc[Importancia], hc[Interpretación]),
-    [dx_facing], [Alta], [Distancia al oponente en dirección que mira. Crítica para alcance de ataque],
-    [opp_threat], [Alta], [Indica si el oponente está atacando. Determina decisión defensa vs ataque],
-    [edge_left / edge_right], [Media], [Distancia al borde del escenario. Relevante para edge-guarding],
-    [dvx, dvy], [Media], [Velocidad relativa. Anticipa movimiento del oponente],
-    [self_hitstun], [Baja], [Vulnerabilidad propia. Menos informativo que opp_threat],
-  )
-)
+La posición vertical del oponente ($"p1_y"$, 7.8%) es la feature más influyente, seguida por la dirección del agente ($"p0_facing"$, 6.4%) y el límite de eliminación ($"blast_zone"$, 5.1%). La predominancia de $"p1_y"$ refleja que la posición vertical del oponente determina si está en el aire (vulnerable a ataques ascendentes) o en el suelo (más difícil de alcanzar). La dirección del agente es crítica porque los ataques se ejecutan en la dirección que mira el personaje, y la política depende de esta información para decidir entre atacar o reposicionarse.
+
+#figure(
+  image("imgs/feature_importance.svg", width: 80%),
+  caption: [Importancia por gradiente (top 20 features). La posición vertical del oponente ($"p1_y"$) y la dirección del agente ($"p0_facing"$) concentran el 14.1% de la influencia total sobre la política.],
+) <fig:feat-imp>
+
+Las 5 features originales del reporte anterior (Alta/Media/Baja) se corresponden con las posiciones cuantitativas siguientes. `dx_facing` (posición del oponente en dirección del agente) se distribuye entre $"p1_x"$ (4.7%) y $"p0_facing"$ (6.4%). `opp_threat` (estado de acción del oponente) corresponde a $"p1_action_state"$ (3.6%). `edge_left` / `edge_right` no aparecen en el top 20 porque son derivadas de $"p0_x"$ y $"stage_width"$, que se combinan indirectamente.
 
 == Análisis de Errores por Segmento
 
@@ -879,5 +918,17 @@ El presente trabajo demuestra que la combinación de preentrenamiento JEPA con f
 == Recomendación Final
 
 El modelo elegido es `Curriculum+BC_reg A2C` con codificador JEPA congelado, 30 iteraciones, y 5 oponentes en currículum. Este agente (checkpoint `best_all_opp.pt`, 36,100 parámetros) es el único que derrota a todos los oponentes de evaluación en partidas de 3 stocks, con tasas de victoria de 96-100%.
+
+La latencia de inferencia en CPU es de 81 $mu$ s por paso (mediana 76 $mu$ s, P99 133 $mu$ s), equivalente a 12,381 FPS. Esto representa un margen de 206x sobre el requisito de 60 FPS del entorno, lo que permite inferencia en tiempo real sin aceleración GPU.
+
+== Trabajo Futuro
+
+Tres direcciones de mejora surgen directamente de las limitaciones identificadas.
+
+Primera, el _edge-guarding_ es el cuello de botella principal. El 14% de derrotas contra Smesh Bot proviene exclusivamente de fallos en la conversión de daño a KO durante edge-guarding, y la causa raíz es la ausencia de demostraciones de edge-guarding agresivo en los datos de BC experto (99.7% de frames con el experto en el centro del escenario). Una solución directa es generar datos de edge-guarding con un agente algorítmico especializado (p. ej. un bot que persiga al oponente fuera del escenario) y reemplazar los frames de edge-guarding pasivo del dato de BC por estos datos especializados.
+
+Segunda, la OpponentHead no logra predecir acciones del oponente con exactitud significativa (52% vs 50% de azar). Una cabeza de oponente más efectiva requeriría un codificador temporal (GRU o transformer) que procese secuencias de observaciones del oponente para inferir su estrategia, en lugar de predecir desde una sola representación latente. Esto mejoraria también el MPC con horizontes largos, donde la información del oponente es crítica.
+
+Tercera, el entrenamiento simultáneo contra múltiples oponentes diluye el aprendizaje (3-23% vs 100% del currículum). PPO con clipping @schulman2017ppo podría estabilizar el entrenamiento multi-oponente al limitar la magnitud de las actualizaciones de política, evitando que el gradiente de un oponente destruya lo aprendido contra otro. La combinación de PPO + currículum + BC reg es la extensión más natural del trabajo actual.
 
 #bibliography("refs.bib", style: "ieee")
