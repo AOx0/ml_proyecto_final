@@ -1,0 +1,61 @@
+[ignore]
+words = [
+  # Acronyms / ML terms
+  "JEPA", "V-JEPA", "C-JEPA", "TD-JEPA", "JEPABCPolicy",
+  "GRU", "MLP", "LSTM", "GELU", "ReLU",
+  "MPC", "CEM", "Dream-MPC", "A2C", "PPO", "RL", "BC",
+  "BCE", "MSE", "EMA", "GAE", "VICReg",
+  "KO", "KOs", "ID", "WR",
+  "PolicyHead", "ValueHead", "DenseReward", "OpponentHead",
+  "AuxiliaryHead", "RewardHead", "TargetEncoder",
+  "SmeshEncoder", "SmeshTargetEncoder", "SmeshPredictor",
+  "SmeshJEPA", "FightingFeatures", "QTableBot", "QTableStateOracle",
+  "DirectBC", "SmeshBot",
+  "NormalizeObs", "SmeshLiteEnv",
+  "VICRegLoss", "ValueHeadLatent", "OppHead",
+
+  # Game names / proper nouns
+  "Smesh", "SmeshLite", "Smesh-", "Smesh-only",
+  "QTable", "QTable-RR", "QTable-RR-", "QTable-Smesh",
+  "QT-Smesh", "Fortnite", "Splatoon", "Royale", "royale",
+  "LeCun", "Bagatella", "André", "Chacón", "Jyaru", "Osornio",
+  "ICML", "ICLR",
+
+  # Gaming/technical English terms
+  "hitstun", "sweetspot", "sweetspots", "raycast", "RaycastSensors",
+  "groundpoint", "respawn", "cooldown", "jitter",
+  "hardcodeada", "hardcodeadas", "rollout", "rollouts",
+  "autoregresivo", "logits", "Bernoullis", "Overfitting",
+  "overfitting", "params", "iters", "coeff", "dmg",
+
+  # Spanish technical terms (valid but unrecognized)
+  "hiperparámetro", "hiperparámetros", "Hiperparámetro", "Hiperparámetros",
+  "preentrenamiento", "Preentrenamiento", "preentrena",
+  "autosupervisado", "dimensionalidad",
+  "contrafactualmente", "descongelamiento",
+  "multi-oponente", "virtualizado",
+  "sobreajuste", "Interpretabilidad",
+  "incrementalmente", "serializan", "subóptimas",
+  "varianza-invarianza-covarianza",
+  "preentrenar-then-finetune", "pretrain-then-finetune",
+  "Curric", "Curriculum", "Currículum",
+  "Smesh-first",
+
+  # Typst / code syntax
+  "typ", "tablex", "cellx", "grayc", "hc", "nsub", "ntxt",
+  "linebreak", "pagebreak", "rgb", "imgs", "png", "svg", "bool",
+  "edu", "mx", "--", "BBDEFB", "C8E6C9", "FFE0B2", "E1BEE7", "F8BBD0", "78909C",
+  "E65100", "1565C0", "37474F", "546E7A",
+
+  # Diagram / misc
+  "sg", "cond", "pred", "stk", "dom",
+  "dx", "dy", "vx", "vy", "dvx", "dvy",
+  "px", "ko", "aggr", "BBD", "FFE", "max", "máx",
+  "nAprendizaje",
+  "region",
+
+  # File extensions / paths
+  "JSON",
+]
+
+files = ["vendor/**"]
