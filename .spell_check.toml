@@ -12,4 +12,6 @@ words = ["JEPA", "V-JEPA", "C-JEPA", "TD-JEPA", "I-JEPA", "LeCun", "Bagatella", 
   "acc", "nTop", "nSaved", "nDONE",
   "config", "evals", "Warmup", "ctx", "td", "wr", "opp", "cpu",
   "c_td_warm", "c_td_alone", "value_head_state_dict",
+  "boton", "variant", "epoch", "loss", "rank", "feature",
+  "importancia", "iteracion", "P0", "P1",
 ]

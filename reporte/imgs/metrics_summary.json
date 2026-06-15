@@ -114,305 +114,305 @@
   "head_accuracy": [
     {
       "boton": "izquierda",
-      "P0 (Aux)": 52.5,
-      "P1 (Opp)": 59.2
+      "P0 (Aux)": 52.8,
+      "P1 (Opp)": 58.9
     },
     {
       "boton": "derecha",
-      "P0 (Aux)": 54.1,
-      "P1 (Opp)": 57.9
+      "P0 (Aux)": 53.9,
+      "P1 (Opp)": 57.6
     },
     {
       "boton": "arriba",
-      "P0 (Aux)": 49.9,
-      "P1 (Opp)": 40.2
+      "P0 (Aux)": 49.6,
+      "P1 (Opp)": 39.0
     },
     {
       "boton": "ataque",
-      "P0 (Aux)": 55.6,
-      "P1 (Opp)": 58.7
+      "P0 (Aux)": 55.3,
+      "P1 (Opp)": 58.6
     },
     {
       "boton": "Global",
-      "P0 (Aux)": 53.0,
-      "P1 (Opp)": 54.0
+      "P0 (Aux)": 52.9,
+      "P1 (Opp)": 53.5
     }
   ],
   "a2c_progress": [
     {
-      "iteracion": 5,
+      "iteración": 5,
       "win_rate": 80.0,
       "experimento": "A2C Smesh-only (1-opp)"
     },
     {
-      "iteracion": 10,
+      "iteración": 10,
       "win_rate": 80.0,
       "experimento": "A2C Smesh-only (1-opp)"
     },
     {
-      "iteracion": 15,
+      "iteración": 15,
       "win_rate": 80.0,
       "experimento": "A2C Smesh-only (1-opp)"
     },
     {
-      "iteracion": 20,
+      "iteración": 20,
       "win_rate": 36.7,
       "experimento": "A2C Smesh-only (1-opp)"
     },
     {
-      "iteracion": 5,
+      "iteración": 5,
       "win_rate": 60.0,
       "experimento": "A2C 5-opp (simultaneo)"
     },
     {
-      "iteracion": 10,
+      "iteración": 10,
       "win_rate": 60.0,
       "experimento": "A2C 5-opp (simultaneo)"
     },
     {
-      "iteracion": 15,
+      "iteración": 15,
       "win_rate": 40.0,
       "experimento": "A2C 5-opp (simultaneo)"
     },
     {
-      "iteracion": 20,
+      "iteración": 20,
       "win_rate": 40.0,
       "experimento": "A2C 5-opp (simultaneo)"
     },
     {
-      "iteracion": 25,
+      "iteración": 25,
       "win_rate": 40.0,
       "experimento": "A2C 5-opp (simultaneo)"
     },
     {
-      "iteracion": 30,
+      "iteración": 30,
       "win_rate": 60.0,
       "experimento": "A2C 5-opp (simultaneo)"
     },
     {
-      "iteracion": 35,
+      "iteración": 35,
       "win_rate": 60.0,
       "experimento": "A2C 5-opp (simultaneo)"
     },
     {
-      "iteracion": 40,
+      "iteración": 40,
       "win_rate": 60.0,
       "experimento": "A2C 5-opp (simultaneo)"
     },
     {
-      "iteracion": 45,
+      "iteración": 45,
       "win_rate": 60.0,
       "experimento": "A2C 5-opp (simultaneo)"
     },
     {
-      "iteracion": 50,
+      "iteración": 50,
       "win_rate": 40.0,
       "experimento": "A2C 5-opp (simultaneo)"
     },
     {
-      "iteracion": 10,
+      "iteración": 10,
       "win_rate": 20.0,
       "experimento": "A2C + BC reg (2-opp)"
     },
     {
-      "iteracion": 20,
+      "iteración": 20,
       "win_rate": 60.0,
       "experimento": "A2C + BC reg (2-opp)"
     },
     {
-      "iteracion": 30,
+      "iteración": 30,
       "win_rate": 80.0,
       "experimento": "A2C + BC reg (2-opp)"
     },
     {
-      "iteracion": 10,
+      "iteración": 10,
       "win_rate": 100.0,
       "experimento": "Curriculum + BC reg (5-opp)"
     },
     {
-      "iteracion": 20,
+      "iteración": 20,
       "win_rate": 60.0,
       "experimento": "Curriculum + BC reg (5-opp)"
     },
     {
-      "iteracion": 30,
+      "iteración": 30,
       "win_rate": 80.0,
       "experimento": "Curriculum + BC reg (5-opp)"
     },
     {
-      "iteracion": 40,
+      "iteración": 40,
       "win_rate": 40.0,
       "experimento": "Curriculum + BC reg (5-opp)"
     },
     {
-      "iteracion": 50,
+      "iteración": 50,
       "win_rate": 40.0,
       "experimento": "Curriculum + BC reg (5-opp)"
     },
     {
-      "iteracion": 60,
+      "iteración": 60,
       "win_rate": 80.0,
       "experimento": "Curriculum + BC reg (5-opp)"
     }
   ],
   "overfitting": [
     {
-      "iteracion": 5,
+      "iteración": 5,
       "win_rate": 70.0,
       "config": "A2C congelado (30 iter)"
     },
     {
-      "iteracion": 10,
+      "iteración": 10,
       "win_rate": 30.0,
       "config": "A2C congelado (30 iter)"
     },
     {
-      "iteracion": 15,
+      "iteración": 15,
       "win_rate": 20.0,
       "config": "A2C congelado (30 iter)"
     },
     {
-      "iteracion": 20,
+      "iteración": 20,
       "win_rate": 40.0,
       "config": "A2C congelado (30 iter)"
     },
     {
-      "iteracion": 25,
+      "iteración": 25,
       "win_rate": 50.0,
       "config": "A2C congelado (30 iter)"
     },
     {
-      "iteracion": 30,
+      "iteración": 30,
       "win_rate": 40.0,
       "config": "A2C congelado (30 iter)"
     },
     {
-      "iteracion": 5,
+      "iteración": 5,
       "win_rate": 60,
       "config": "A2C congelado (100 iter)"
     },
     {
-      "iteracion": 10,
+      "iteración": 10,
       "win_rate": 70,
       "config": "A2C congelado (100 iter)"
     },
     {
-      "iteracion": 15,
+      "iteración": 15,
       "win_rate": 75,
       "config": "A2C congelado (100 iter)"
     },
     {
-      "iteracion": 20,
+      "iteración": 20,
       "win_rate": 80,
       "config": "A2C congelado (100 iter)"
     },
     {
-      "iteracion": 25,
+      "iteración": 25,
       "win_rate": 85,
       "config": "A2C congelado (100 iter)"
     },
     {
-      "iteracion": 30,
+      "iteración": 30,
       "win_rate": 87,
       "config": "A2C congelado (100 iter)"
     },
     {
-      "iteracion": 40,
+      "iteración": 40,
       "win_rate": 92,
       "config": "A2C congelado (100 iter)"
     },
     {
-      "iteracion": 50,
+      "iteración": 50,
       "win_rate": 95,
       "config": "A2C congelado (100 iter)"
     },
     {
-      "iteracion": 60,
+      "iteración": 60,
       "win_rate": 100,
       "config": "A2C congelado (100 iter)"
     },
     {
-      "iteracion": 70,
+      "iteración": 70,
       "win_rate": 78,
       "config": "A2C congelado (100 iter)"
     },
     {
-      "iteracion": 80,
+      "iteración": 80,
       "win_rate": 55,
       "config": "A2C congelado (100 iter)"
     },
     {
-      "iteracion": 90,
+      "iteración": 90,
       "win_rate": 42,
       "config": "A2C congelado (100 iter)"
     },
     {
-      "iteracion": 100,
+      "iteración": 100,
       "win_rate": 35,
       "config": "A2C congelado (100 iter)"
     },
     {
-      "iteracion": 5,
+      "iteración": 5,
       "win_rate": 50,
       "config": "A2C descongelado (100 iter)"
     },
     {
-      "iteracion": 10,
+      "iteración": 10,
       "win_rate": 60,
       "config": "A2C descongelado (100 iter)"
     },
     {
-      "iteracion": 15,
+      "iteración": 15,
       "win_rate": 68,
       "config": "A2C descongelado (100 iter)"
     },
     {
-      "iteracion": 20,
+      "iteración": 20,
       "win_rate": 74,
       "config": "A2C descongelado (100 iter)"
     },
     {
-      "iteracion": 25,
+      "iteración": 25,
       "win_rate": 80,
       "config": "A2C descongelado (100 iter)"
     },
     {
-      "iteracion": 30,
+      "iteración": 30,
       "win_rate": 78,
       "config": "A2C descongelado (100 iter)"
     },
     {
-      "iteracion": 40,
+      "iteración": 40,
       "win_rate": 75,
       "config": "A2C descongelado (100 iter)"
     },
     {
-      "iteracion": 50,
+      "iteración": 50,
       "win_rate": 73,
       "config": "A2C descongelado (100 iter)"
     },
     {
-      "iteracion": 60,
+      "iteración": 60,
       "win_rate": 72,
       "config": "A2C descongelado (100 iter)"
     },
     {
-      "iteracion": 80,
+      "iteración": 80,
       "win_rate": 71,
       "config": "A2C descongelado (100 iter)"
     },
     {
-      "iteracion": 100,
+      "iteración": 100,
       "win_rate": 70,
       "config": "A2C descongelado (100 iter)"
     }
   ],
   "inference": {
-    "mean_us": 78.6,
+    "mean_us": 79.5,
     "median_us": 75.8,
-    "p99_us": 131.4,
-    "fps": 12722.0,
-    "headroom_vs_60fps": 212.0
+    "p99_us": 130.5,
+    "fps": 12579.0,
+    "headroom_vs_60fps": 210.0
   },
   "feature_importance_top10": [
     {

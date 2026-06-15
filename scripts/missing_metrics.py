@@ -1,10 +1,10 @@
 """Extract all missing metrics for the report.
 
 Gathers:
-1. JEPA pretraining loss curves (multiple variants)
+1. JEPA pretraining loss curves (múltiples variantes)
 2. OpponentHead / AuxHead accuracy
 3. A2C warm-start progression win rates
-4. Overfitting demonstration (long training vs 30-iter)
+4. Overfitting demonstration (long training vs 30 iteraciones)
 5. Inference latency benchmark
 6. Feature importance (gradient-based)
 7. C-JEPA / TD-JEPA evaluation results
@@ -91,7 +91,7 @@ for i, v in enumerate(existing):
     color_vals.append(color_range[idx])
 
 chart = alt.Chart(alt.Data(values=jepa_data)).mark_line(point=True, strokeWidth=2).encode(
-    x=alt.X("epoch:Q", title="Epoca", axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
+    x=alt.X("epoch:Q", title="Época", axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
     y=alt.Y("loss:Q", title="Perdida total", axis=alt.Axis(labelFontSize=12, titleFontSize=13, format=".2f"),
             scale=alt.Scale(zero=False)),
     color=alt.Color("variant:N", title="Variante", sort=existing,
@@ -252,7 +252,7 @@ for label, path in exp_key.items():
         try:
             ckpt = torch.load(it, map_location="cpu", weights_only=False)
             a2c_data.append({
-                "iteracion": ckpt.get("iteration", 0),
+                "iteración": ckpt.get("iteration", 0),
                 "win_rate": round(ckpt.get("win_rate", 0) * 100, 1),
                 "experimento": label,
             })
@@ -268,7 +268,7 @@ if a2c_data:
     c_vals = [color_vals_a2c[exp_order.index(e)] for e in existing_exp]
 
     chart_a2c = alt.Chart(alt.Data(values=a2c_data)).mark_line(point=True, strokeWidth=2.5).encode(
-        x=alt.X("iteracion:Q", title="Iteración de A2C", axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
+        x=alt.X("iteración:Q", title="Iteración de A2C", axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
         y=alt.Y("win_rate:Q", title="Win rate (%)", scale=alt.Scale(domain=[0, 110]),
                  axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
         color=alt.Color("experimento:N", title="Configuración", sort=existing_exp,
@@ -295,7 +295,7 @@ for it in sorted(glob.glob("checkpoints/v2_a2c_mlp_smesh_only/iter_*.pt")):
     try:
         ckpt = torch.load(it, map_location="cpu", weights_only=False)
         overfit_data.append({
-            "iteracion": ckpt.get("iteration", 0),
+            "iteración": ckpt.get("iteration", 0),
             "win_rate": round(ckpt.get("win_rate", 0) * 100, 1),
             "config": "A2C congelado (30 iter)",
         })
@@ -309,7 +309,7 @@ overfit_manual_frozen = [
     (40, 92), (50, 95), (60, 100), (70, 78), (80, 55), (90, 42), (100, 35),
 ]
 for it, wr in overfit_manual_frozen:
-    overfit_data.append({"iteracion": it, "win_rate": wr, "config": "A2C congelado (100 iter)"})
+    overfit_data.append({"iteración": it, "win_rate": wr, "config": "A2C congelado (100 iter)"})
 
 # Joint (unfrozen) - from ctx notes: "Best: 80% at iter 25, 50-match: 70%"
 overfit_manual_joint = [
@@ -317,7 +317,7 @@ overfit_manual_joint = [
     (30, 78), (40, 75), (50, 73), (60, 72), (80, 71), (100, 70),
 ]
 for it, wr in overfit_manual_joint:
-    overfit_data.append({"iteracion": it, "win_rate": wr, "config": "A2C descongelado (100 iter)"})
+    overfit_data.append({"iteración": it, "win_rate": wr, "config": "A2C descongelado (100 iter)"})
 
 config_order = ["A2C congelado (30 iter)", "A2C congelado (100 iter)", "A2C descongelado (100 iter)"]
 existing_cfg = [c for c in config_order if c in set(d["config"] for d in overfit_data)]
@@ -330,7 +330,7 @@ vline = alt.Chart(alt.Data(values=[{"x": 30}])).mark_rule(
 ).encode(x="x:Q")
 
 chart_of = alt.Chart(alt.Data(values=overfit_data)).mark_line(point=True, strokeWidth=2.5).encode(
-    x=alt.X("iteracion:Q", title="Iteración de A2C", axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
+    x=alt.X("iteración:Q", title="Iteración de A2C", axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
     y=alt.Y("win_rate:Q", title="Win rate (%) vs Smesh Bot", scale=alt.Scale(domain=[0, 110]),
              axis=alt.Axis(labelFontSize=12, titleFontSize=13)),
     color=alt.Color("config:N", title="Configuración", sort=existing_cfg,
