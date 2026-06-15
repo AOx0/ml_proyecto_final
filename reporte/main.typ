@@ -271,7 +271,7 @@ La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado 
       node((1,2), box(inset: 1pt, align(center + horizon, ntxt[$z_t$ #linebreak() #nsub[64-dim]])), fill: rgb("E1BEE7"), width: 1.3cm, height: 0.7cm),
       node((2.5,2), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[PolicyHead])), fill: rgb("BBDEFB"), width: 1.6cm, height: 0.85cm),
       node((4,2), box(inset: 1pt, align(center + horizon, ntxt[pi(a|s)])), fill: rgb("E1BEE7"), width: 1.4cm, height: 0.75cm),
-      node((5.5,2), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[Curriculum])), fill: rgb("F8BBD0"), width: 1.4cm, height: 0.85cm),
+      node((5.5,2), box(inset: 1pt, align(center + horizon, ntxt(bold: true)[Currículum])), fill: rgb("F8BBD0"), width: 1.4cm, height: 0.85cm),
 
       edge((0,0), (0,1)),
       edge((0,1), (1,2)),
