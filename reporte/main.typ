@@ -257,9 +257,12 @@ La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado 
       edge((0,2), (3,1), "--", label: text(size: 6pt, fill: rgb("78909C"))[shared]),
       edge((3,1), (3,2)),
     )
+  ],
+  caption: [Fase 1. Preentrenamiento JEPA autosupervisado. El encoder online (MLP 53>128>128>64, 3,312 params) mapea $o_t$ a $z_t$, el target encoder (EMA, tau=0.996) produce $z_(t+1)$ con stop-gradient, y el predictor (23K, multi-step k en {1,4,16}) condicionado en $z_t, a_t$ predice $z_(t+1)$ minimizando MSE. Las heads auxiliares (Aux+Opp, BCE) y VICReg anti-colapso anclan el espacio latente.],
+) <fig:jepa>
 
-    #v(0.5cm)
-
+#figure(
+  align(center)[
     #text(size: 10pt, weight: "bold", fill: rgb("1565C0"))[FASE 2: Fine-tuning A2C (encoder congelado)]
 
     #diagram(
@@ -289,8 +292,8 @@ La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado 
       edge((3,4), (3,3)),
     )
   ],
-  caption: [Arquitectura completa del modelo. Fase 1 (naranja): preentrenamiento JEPA autosupervisado con encoder online MLP 53>128>128>64 (3,312 params), target encoder EMA (tau=0.996), predictor (z,a)>z_pred multi-step k in {1,4,16}, heads auxiliares (Aux+Opp) con BCE, y VICReg anti-colapso. Fase 2 (azul): fine-tuning A2C con encoder congelado, policy head 64>64>4 (4,420 params), cabeza de valor 53>64>1 (3,521 params), BC regularización (lam=0.5), dense reward (15+ señales), y currículum secuencial (5 oponentes).],
-)
+  caption: [Fase 2. Fine-tuning A2C con encoder congelado. La `PolicyHead` (64>64>4, 4,420 params) produce $pi(a|s)$ como 4 Bernoullis, la `ValueHead` (53>64>1, 3,521 params) estima $V(s)$ desde la observación cruda, BC regularización ($lambda$=0.5) estabiliza sobre datos mirror-augmented de `SmeshBot`, dense reward (15+ señales) alimenta el crítico, y el currículum secuencial (5 oponentes) guía el entrenamiento progresivo.],
+) <fig:a2c>
 
 == JEPA: Joint-Embedding Predictive Architecture
 
