@@ -212,6 +212,10 @@ Estas limitaciones hacen que, incluso con sus hiperparámetros calibrados para l
 
 La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado en V-JEPA 2-AC, donde un codificador JEPA se preentrena con aprendizaje autosupervisado y luego se congela para entrenar una política de acción sobre sus representaciones latentes.
 
+El sistema opera en dos fases secuenciales. La @fig:jepa muestra la Fase 1, donde tres entradas ---la observación actual $o_t$, la acción ejecutada $a_t$ y la observación futura $o_(t+1)$--- alimentan dos codificadores paralelos. El encoder online produce la representación latente $z_t$, mientras el target encoder (cuyos pesos se actualizan por EMA del online) genera $z_(t+1)$ con stop-gradient. El predictor recibe $z_t$ y $a_t$ como condición y debe reconstruir $z_(t+1)$, minimizando la pérdida MSE entre predicción y objetivo. Dos cabezas auxiliares (Aux+Opp) con pérdida BCE anclan el espacio latente y previenen el colapso representacional junto con VICReg. La conexión EMA entre ambos codificadores garantiza que el target siga al online sin retropropagación directa.
+
+La @fig:a2c muestra la Fase 2, donde el encoder preentrenado se congela por completo y solo se entrenan dos cabezas nuevas. La observación $o_t$ fluye por el encoder congelado hacia la `PolicyHead`, que produce $pi(a|s)$ como cuatro Bernoullis independientes (uno por botón). En paralelo, la `ValueHead` recibe la observación cruda (no el latente) y estima $V(s)$. Tres mecanismos complementarios guían el aprendizaje online: la recompensa densa (`DenseReward`) alimenta la señal de ventaja al crítico, la regularización BC previene el olvido catastrófico contra los datos expertos de `SmeshBot`, y el currículum secuencial expande progresivamente el conjunto de oponentes.
+
 #let ntxt(size: 7pt, bold: false, fill: rgb("37474F"), body) = text(size: size, weight: if bold { "bold" } else { "regular" }, fill: fill, hyphenate: false, body)
 #let nsub(body) = text(size: 5.5pt, fill: rgb("546E7A"), hyphenate: false, body)
 #let nd(name, subtext) = box(inset: 3pt, align(center + horizon, {
