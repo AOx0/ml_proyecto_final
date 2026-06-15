@@ -653,7 +653,3 @@ El presente trabajo demuestra que la combinación de preentrenamiento JEPA con f
 == Recomendación Final
 
 El modelo elegido es `Curriculum+BC_reg A2C` con codificador JEPA congelado, 30 iteraciones, y 5 oponentes en curriculum. Este agente (checkpoint `best_all_opp.pt`, 36,100 parámetros) es el único que derrota a todos los oponentes de evaluación en partidas de 3 stocks, con tasas de victoria de 96-100%.
-
----
-
-Herramientas de IA utilizadas: Claude (generación de código de entrenamiento, evaluación y scripts de visualización), GPT-4o (revisión de arquitectura JEPA y diseño de recompensas).

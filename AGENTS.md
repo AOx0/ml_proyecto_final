@@ -79,18 +79,6 @@ El idioma de trabajo es **español mexicano**. La redacción sigue estas reglas 
 
 ---
 
-## Uso de herramientas de IA
-
-Cuando se utilizan herramientas de IA para generar código o verificar afirmaciones, se debe incluir una nota al final del documento con el formato:
-
-```
-Herramientas de IA utilizadas: [modelo] (uso), [modelo] (uso).
-```
-
-No usar términos como "Divulgación IA" o "Disclosure IA". El formato debe ser directo y describir qué se hizo con cada herramienta.
-
----
-
 ## Antes de considerar algo listo
 
 Una tarea está lista cuando se puede responder sí a todo esto:
