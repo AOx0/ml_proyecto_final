@@ -59,13 +59,13 @@
 
 = Descripción del Problema
 
-La automatización de agentes artificiales en videojuegos competitivos representa un área de investigación activa con implicaciones tanto técnicas como de experiencia de usuario. En géneros como los juegos de pelea o los battle royale — ejemplificados por títulos como *Super Smash Bros.* o *Fortnite* — la integración de bots inteligentes reduce los tiempos de emparejamiento (matchmaking) y ofrece oponentes adaptativos que escalan al nivel de habilidad del jugador.
+La automatización de agentes artificiales en videojuegos competitivos representa un área de investigación activa con implicaciones tanto técnicas como de experiencia de usuario. En géneros como los juegos de pelea o los battle royale — ejemplificados por títulos como *Súper Smash Bros.* o *Fortnite* — la integración de bots inteligentes reduce los tiempos de emparejamiento (matchmaking) y ofrece oponentes adaptativos que escalan al nivel de habilidad del jugador.
 
-La ausencia de esta capacidad tiene consecuencias medibles. *Splatoon 3*, que prescinde completamente de bots en sus lobbies en línea, ha recibido críticas recurrentes por sus frecuentes errores de conexión. Mientras tanto, en *Super Smash Bros.*, los jugadores de alto nivel carecen de agentes artificiales que repliquen la exigencia técnica del juego competitivo en torneos.
+La ausencia de esta capacidad tiene consecuencias medibles. *Splatoon 3*, que prescinde completamente de bots en sus lobbies en línea, ha recibido críticas recurrentes por sus frecuentes errores de conexión. Mientras tanto, en *Súper Smash Bros.*, los jugadores de alto nivel carecen de agentes artificiales que repliquen la exigencia técnica del juego competitivo en torneos.
 
 == Descripción del Entorno
 
-*Ultra Mega Smesh* es un juego de plataforma web con referencias explícitas a Super Smash Bros., diseñado originalmente con fines educativos. Su mecánica simplificada — cuatro botones de acción y cinco ataques disponibles, frente a los más de dieciséis ataques por personaje del título original — lo convierte en un entorno controlado e idóneo para experimentación.
+*Ultra Mega Smesh* es un juego de plataforma web con referencias explícitas a Súper Smash Bros., diseñado originalmente con fines educativos. Su mecánica simplificada — cuatro botones de acción y cinco ataques disponibles, frente a los más de dieciséis ataques por personaje del título original — lo convierte en un entorno controlado e idóneo para experimentación.
 
 #grid(
   columns: (1fr, 1fr),
@@ -188,8 +188,8 @@ El bot expone 10 hiperparámetros que controlan su comportamiento de combate:
     [likes_charging_up_to], [50.0], [Target de carga por defecto (%)],
     [patience_frames], [90], [Frames entre re-rolls del offset predictivo],
     [attack_cooldown_frames], [25], [Frames de espera entre ataques],
-    [groundpoint_exclusion_zone], [60.0], [Distancia del raycast para detectar bordes],
-    [max_target_x_offset], [250.0], [Amplitud del jitter predictivo de persecución],
+    [groundpoint_exclusión_zone], [60.0], [Distancia del raycast para detectar bordes],
+    [máx_target_x_offset], [250.0], [Amplitud del jitter predictivo de persecución],
     [barrier_reaction_threshold], [200.0], [Distancia al borde para evitar caer. Umbral de recuperación],
   )
 )
@@ -284,7 +284,7 @@ La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado 
       edge((5.5,2), (5.5,1), "--"),
     )
   ],
-  caption: [Arquitectura completa del modelo. Fase 1 (naranja): preentrenamiento JEPA autosupervisado con encoder online MLP 53>128>128>64 (3,312 params), target encoder EMA (tau=0.996), predictor (z,a)>z_pred multi-step k in {1,4,16}, heads auxiliares (Aux+Opp) con BCE, y VICReg anti-colapso. Fase 2 (azul): fine-tuning A2C con encoder congelado, policy head 64>64>4 (4,420 params), value head 53>64>1 (3,521 params), BC regularizacion (lam=0.5), dense reward (15+ senales), y curriculum secuencial (5 oponentes).],
+  caption: [Arquitectura completa del modelo. Fase 1 (naranja): preentrenamiento JEPA autosupervisado con encoder online MLP 53>128>128>64 (3,312 params), target encoder EMA (tau=0.996), predictor (z,a)>z_pred multi-step k in {1,4,16}, heads auxiliares (Aux+Opp) con BCE, y VICReg anti-colapso. Fase 2 (azul): fine-tuning A2C con encoder congelado, policy head 64>64>4 (4,420 params), cabeza de valor 53>64>1 (3,521 params), BC regularización (lam=0.5), dense reward (15+ señales), y curriculum secuencial (5 oponentes).],
 )
 
 == JEPA: Joint-Embedding Predictive Architecture
@@ -302,7 +302,7 @@ El modelo consta de los siguientes componentes:
     stroke: white,
     fill: grayc.lighten(50%),
     columns: (2fr, 1fr, 4fr),
-    table.header(hc[Componente], hc[Params], hc[Descripción]),
+    table.header(hc[Componente], hc[Parámetros], hc[Descripción]),
     [SmeshEncoder], [3,312], [Codificador MLP/GRU: obs $->$ $z$ (dim latente = 64)],
     [SmeshTargetEncoder], [3,312], [Codificador objetivo con actualización EMA ($tau = 0.996$)],
     [SmeshPredictor], [23,432], [Predictor: $(z_t, a_t) -> z_{t+1}$ (dinámica latente, 72 $->$ 128 $->$ 128 $->$ 64)],
@@ -312,7 +312,7 @@ El modelo consta de los siguientes componentes:
   )
 )
 
-El modelo total tiene aproximadamente 101,892 parametros en preentrenamiento (incluyendo target encoder y predictor), lo que permite inferencia en tiempo real en CPU.
+El modelo total tiene aproximadamente 101,892 parámetros en preentrenamiento (incluyendo target encoder y predictor), lo que permite inferencia en tiempo real en CPU.
 
 === Flujo de Preentrenamiento
 
@@ -330,9 +330,9 @@ El preentrenamiento JEPA opera sobre secuencias de trayectorias grabadas de part
 
 === Congelamiento y Transferencia
 
-Tras el preentrenamiento, el encoder online se congela completamente (`requires_grad = False`). Solo los parametros nuevos entrenados en la Fase 2 son actualizables. Este congelamiento sigue el paradigma V-JEPA 2-AC. Preservar las representaciones aprendidas durante el preentrenamiento mientras se adapta la politica al entorno interactivo produce resultados superiores a entrenar todo de forma conjunta.
+Tras el preentrenamiento, el encoder online se congela completamente (`requires_grad = False`). Solo los parámetros nuevos entrenados en la Fase 2 son actualizables. Este congelamiento sigue el paradigma V-JEPA 2-AC. Preservar las representaciones aprendidas durante el preentrenamiento mientras se adapta la política al entorno interactivo produce resultados superiores a entrenar todo de forma conjunta.
 
-El target encoder y el predictor se descartan. Solo se conserva el encoder online (3,312 params) como extractor de caracteristicas estático.
+El target encoder y el predictor se descartan. Solo se conserva el encoder online (3,312 params) como extractor de características estático.
 
 === C-JEPA: Enmascaramiento a Nivel de Objeto
 
@@ -357,7 +357,7 @@ Resultados de BC con codificador congelado:
     stroke: white,
     fill: grayc.lighten(50%),
     columns: (2fr, 1fr, 1fr, 1fr, 1fr),
-    table.header(hc[Modelo], hc[Params], hc[vs Random], hc[vs Smesh], hc[vs Smesh (3s)]),
+    table.header(hc[Modelo], hc[Parámetros], hc[vs Random], hc[vs Smesh], hc[vs Smesh (3s)]),
     [DirectBC MLP], [23,940], [95%], [0%], [0%],
     [DirectBC GRU], [82,948], [--], [--], [--],
     [JEPA+Aux+BC], [--], [97%], [6%], [6%],
@@ -402,8 +402,8 @@ La evolución del agente A2C sigue una cadena de warm-starts donde cada hito abo
     table.header(hc[Hito], hc[Descripción], hc[Checkpoint]),
     [1. BC base], [Clonación de comportamiento sobre codificador JEPA congelado], [`jepa_aux_bc_frozen.pt`],
     [2. A2C Smesh-only], [A2C contra Smesh Bot. Win rate 93% en 3-stock], [`online_a2c_aerial/best.pt`],
-    [3. A2C curriculum (GRU)], [Codificador GRU + curriculum vs Smesh y Q-Table. 100% dominancia vs QT-RR, pero 20% vs Smesh], [`v2_a2c_gru_curriculum/best.pt`],
-    [4. Curriculum+BC_reg (MLP)], [Curriculum secuencial (5 oponentes) + BC reg. 100% vs todos en 3-stock], [`best_all_opp.pt`],
+    [3. A2C curriculum (GRU)], [Codificador GRU + curriculum vs Smesh y Q-Table. 100% dominancia vs QT-RR, pero 20% vs Smesh], [`v2_a2c_gru_currículum/best.pt`],
+    [4. Currículum+BC_reg (MLP)], [Currículum secuencial (5 oponentes) + BC reg. 100% vs todos en 3-stock], [`best_all_opp.pt`],
   )
 )
 
@@ -617,7 +617,7 @@ Se utilizó una combinación de búsqueda manual guiada y evaluación empírica 
     [Entropy coeff], [0.0, 0.01, 0.02, 0.05], [0.02], [Exploración suficiente sin destruir política],
     [Training iters], [10, 20, 30, 40, 60, 100], [30], [Más de 40 causa sobreajuste y colapso],
     [Encoder freeze], [frozen, unfrozen], [frozen], [Congelar preserva representaciones. Descongelar reduce pico],
-    [Curriculum order], [Smesh-first, Random-first, 5-opp], [5-opp], [Order Random->Chaser->Smesh->QTable-RR->QTable-Smesh],
+    [Currículum order], [Smesh-first, Random-first, 5-opp], [5-opp], [Order Random->Chaser->Smesh->QTable-RR->QTable-Smesh],
     [A2C gamma ($gamma$)], [0.95, 0.99, 0.995], [0.99], [Descuento estándar para episodios cortos],
   )
 )
@@ -781,4 +781,4 @@ El presente trabajo demuestra que la combinación de preentrenamiento JEPA con f
 
 == Recomendación Final
 
-El modelo elegido es `Curriculum+BC_reg A2C` con codificador JEPA congelado, 30 iteraciones, y 5 oponentes en curriculum. Este agente (checkpoint `best_all_opp.pt`, 36,100 parámetros) es el único que derrota a todos los oponentes de evaluación en partidas de 3 stocks, con tasas de victoria de 96-100%.
+El modelo elegido es `Currículum+BC_reg A2C` con codificador JEPA congelado, 30 iteraciones, y 5 oponentes en curriculum. Este agente (checkpoint `best_all_opp.pt`, 36,100 parámetros) es el único que derrota a todos los oponentes de evaluación en partidas de 3 stocks, con tasas de victoria de 96-100%.
