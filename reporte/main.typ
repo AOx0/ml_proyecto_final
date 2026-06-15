@@ -197,7 +197,7 @@ Todas las features presentan autocorrelación temporal lag-1 superior a 0.81, y 
   [
     #figure(
       image("imgs/eda_autocorrelacion.svg", width: 100%),
-      caption: [Autocorrelación temporal lag-1. Las 23 features activas presentan $r > 0.81$, con 15 de 23 por encima de 0.95.],
+      caption: [Top 15 features por autocorrelación temporal lag-1 (todas las 23 features activas presentan $r > 0.81$). Las 15 mostradas superan 0.90, con 8 de ellas por encima de 0.95.],
     ) <fig:eda-ac>
   ],
 )

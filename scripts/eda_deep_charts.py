@@ -18,24 +18,45 @@ VAR_NAMES = [
     'blast_left', 'blast_right',
 ]
 
+NAME_MAP = {
+    'p0_x': 'p0 x', 'p0_y': 'p0 y', 'p0_vx': 'p0 vx', 'p0_vy': 'p0 vy',
+    'p0_damage': 'p0 dmg', 'p0_facing': 'p0 face', 'p0_action_state': 'p0 state',
+    'p0_jumps_left': 'p0 jumps', 'p0_hitstun': 'p0 stun', 'p0_is_grounded': 'p0 ground',
+    'p0_recover_used': 'p0 recov',
+    'p1_x': 'p1 x', 'p1_y': 'p1 y', 'p1_vx': 'p1 vx', 'p1_vy': 'p1 vy',
+    'p1_damage': 'p1 dmg', 'p1_facing': 'p1 face', 'p1_action_state': 'p1 state',
+    'p1_hitstun': 'p1 stun', 'p1_is_grounded': 'p1 ground',
+    'p1_jumps_left': 'p1 jumps', 'p1_recover_used': 'p1 recov',
+    'stage_width': 'stage W', 'blast_zone': 'blast Z',
+    'blast_left': 'blast L', 'blast_right': 'blast R',
+}
+
 ac_values = []
 for i in active_idx[:23]:
-    name = VAR_NAMES[i] if i < len(VAR_NAMES) else f'feat_{i}'
+    raw_name = VAR_NAMES[i] if i < len(VAR_NAMES) else f'feat_{i}'
+    name = NAME_MAP.get(raw_name, raw_name)
     col = obs[:50000, i]
     ac1 = float(np.corrcoef(col[:-1], col[1:])[0, 1])
     ac_values.append({"Feature": name, "Autocorrelacion": ac1})
 
-ac_df = alt.Data(values=ac_values)
+# Pre-sort by autocorrelation descending, keep top 15
+ac_values_sorted = sorted(ac_values, key=lambda d: d['Autocorrelacion'], reverse=True)[:15]
+ac_df = alt.Data(values=ac_values_sorted)
 
-chart_ac = alt.Chart(ac_df).mark_bar(cornerRadiusTopRight=2, cornerRadiusBottomRight=2).encode(
-    y=alt.Y('Feature:N', axis=alt.Axis(labelFontSize=8, title=None), sort='-x'),
-    x=alt.X('Autocorrelacion:Q', title='r (lag-1)', scale=alt.Scale(domain=[0.75, 1.0])),
+chart_ac = alt.Chart(ac_df).mark_rule(color='#888', strokeWidth=1.5).encode(
+    x=alt.X('Feature:N', axis=alt.Axis(labelAngle=-35, labelFontSize=9, title=None), sort=None),
+    y=alt.Y('Autocorrelacion:Q', title='r (lag-1)', scale=alt.Scale(domain=[0.75, 1.0])),
+    y2=alt.value(0.75),
+) + alt.Chart(ac_df).mark_point(filled=True, size=90).encode(
+    x=alt.X('Feature:N', sort=None),
+    y=alt.Y('Autocorrelacion:Q', scale=alt.Scale(domain=[0.75, 1.0])),
     color=alt.Color('Autocorrelacion:Q',
         scale=alt.Scale(domain=[0.80, 0.90, 0.95, 1.0], range=['#66BB6A', '#FF9800', '#E53935', '#B71C1C']),
         legend=None),
-).properties(
-    width=260, height=320,
-    title=alt.TitleParams('Autocorrelacion temporal lag-1',
+)
+chart_ac = chart_ac.properties(
+    width=380, height=200,
+    title=alt.TitleParams('Autocorrelacion temporal lag-1 (top 15)',
         fontSize=12, anchor='start', dy=-8),
 )
 
