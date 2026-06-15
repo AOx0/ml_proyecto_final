@@ -2,6 +2,7 @@
 words = [
   # Acronyms / ML terms
   "JEPA", "V-JEPA", "C-JEPA", "TD-JEPA", "JEPABCPolicy",
+  "I-JEPA", "V-JEPA2-AC", "vjepa2", "ijepa", "cjepa", "tdjepa",
   "GRU", "MLP", "LSTM", "GELU", "ReLU",
   "MPC", "CEM", "Dream-MPC", "A2C", "PPO", "RL", "BC",
   "BCE", "MSE", "EMA", "GAE", "VICReg",
@@ -20,6 +21,13 @@ words = [
   "QT-Smesh", "Fortnite", "Splatoon", "Royale", "royale",
   "LeCun", "Bagatella", "André", "Chacón", "Jyaru", "Osornio",
   "ICML", "ICLR",
+  # Citation keys (Typst @key syntax)
+  "brockman", "mnih", "assran", "bardes", "nam", "bagatella",
+  "hendrycks", "schulman", "kingma", "grill", "hafner",
+  "pomerleau", "ross", "rubinstein", "sutton",
+  "gym", "alvinn", "imitation", "adam", "a3c", "dqn",
+  "ppo", "gae", "dreamer", "dreamerv3", "path",
+  "vicreg", "byol", "rr", "smesh", "rr", "dom",
 
   # Gaming/technical English terms
   "hitstun", "sweetspot", "sweetspots", "raycast", "RaycastSensors",
@@ -70,4 +78,4 @@ words = [
   "autocorrelation", "Autocorrelation", "Autocorrelacion",
 ]
 
-files = ["vendor/**", "scripts/**"]
+files = ["vendor/**", "scripts/**", "**/*.bib"]

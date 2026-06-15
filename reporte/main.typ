@@ -71,7 +71,7 @@ La ausencia de esta capacidad tiene consecuencias medibles. *Splatoon 3*, que pr
   columns: (1fr, 1fr),
   gutter: 1em,
   [
-    Con el objetivo de facilitar su aplicación en aprendizaje automático, se desarrolló un port en Python que abstrae las físicas y comportamientos centrales del juego web, exponiéndolos a través de una interfaz compatible con Gymnasium. Este entorno permite iterar y entrenar modelos de forma eficiente sin la sobrecarga computacional ni la complejidad de acceso que implicaría trabajar directamente sobre el juego original.
+    Con el objetivo de facilitar su aplicación en aprendizaje automático, se desarrolló un port en Python que abstrae las físicas y comportamientos centrales del juego web, exponiéndolos a través de una interfaz compatible con Gymnasium @brockman2016gym. Este entorno permite iterar y entrenar modelos de forma eficiente sin la sobrecarga computacional ni la complejidad de acceso que implicaría trabajar directamente sobre el juego original.
   ],
   figure(
     image("imgs/juego_original.png", width: 100%),
@@ -131,7 +131,7 @@ El criterio final de evaluación es el porcentaje de victorias (_win rate_) cont
 
 == Tipo de Problema
 
-Este es un problema de _reinforcement learning_ (RL) en un entorno competitivo de dos jugadores. El agente debe aprender una política $pi(a | s)$ que mapee observaciones continuas a acciones discretas, optimizando la recompensa acumulada a lo largo de episodios de combate.
+Este es un problema de _reinforcement learning_ (RL) @sutton2018rl en un entorno competitivo de dos jugadores. El agente debe aprender una política $pi(a | s)$ que mapee observaciones continuas a acciones discretas, optimizando la recompensa acumulada a lo largo de episodios de combate.
 
 == Análisis Exploratorio de Datos
 
@@ -184,7 +184,7 @@ Los episodios contra `SmeshBot` tienen longitud media de 2,023 frames ($approx$ 
 
 === Pruebas estadísticas sobre el espacio de observación
 
-Las pruebas de Shapiro-Wilk sobre las 23 features activas ($n = 5000$) rechazan la hipótesis de normalidad en 22 de 23 casos ($p < 0.01$). La única feature que pasa la prueba es `p1_action_state`, cuya distribución se concentra en un único valor constante (estado 3). Este resultado invalida cualquier supuesto gaussiano sobre las observaciones crudas y tiene dos implicaciones directas. Primera, las activaciones GELU del encoder son más adecuadas que ReLU, dado que GELU aproxima un suavizado gaussiano sin imponer simetría en la distribución de entrada. Segunda, la pérdida MSE del predictor JEPA opera sobre representaciones latentes normalizadas (z-score), donde la centralidad es más razonable que sobre las observaciones originales.
+Las pruebas de Shapiro-Wilk sobre las 23 features activas ($n = 5000$) rechazan la hipótesis de normalidad en 22 de 23 casos ($p < 0.01$). La única feature que pasa la prueba es `p1_action_state`, cuya distribución se concentra en un único valor constante (estado 3). Este resultado invalida cualquier supuesto gaussiano sobre las observaciones crudas y tiene dos implicaciones directas. Primera, las activaciones GELU @hendrycks2016gelu del encoder son más adecuadas que ReLU, dado que GELU aproxima un suavizado gaussiano sin imponer simetría en la distribución de entrada. Segunda, la pérdida MSE del predictor JEPA opera sobre representaciones latentes normalizadas (z-score), donde la centralidad es más razonable que sobre las observaciones originales.
 
 Todas las features presentan autocorrelación temporal lag-1 superior a 0.81, y 15 de 23 features exceden 0.95. Esto significa que observaciones consecutivas son casi duplicados, lo cual tiene consecuencias importantes para el diseño del modelo. El encoder GRU puede capturar dependencias temporales que el MLP ignora, pero su ventaja se reduce si la señal efectiva cambia lentamente. La predicción multi-step ($k "in" {1, 4, 16}$) mitiga este problema al forzar al predictor a anticipar estados futuros donde las observaciones sí difieren significativamente del presente.
 
@@ -295,7 +295,7 @@ Estas limitaciones hacen que, incluso con sus hiperparámetros calibrados para l
 
 = Arquitectura del Modelo
 
-La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado en V-JEPA 2-AC, donde un codificador JEPA se preentrena con aprendizaje autosupervisado y luego se congela para entrenar una política de acción sobre sus representaciones latentes.
+La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado en V-JEPA 2-AC @assran2025vjepa2, donde un codificador JEPA se preentrena con aprendizaje autosupervisado y luego se congela para entrenar una política de acción sobre sus representaciones latentes.
 
 #let ntxt(size: 7pt, bold: false, fill: rgb("37474F"), body) = text(size: size, weight: if bold { "bold" } else { "regular" }, fill: fill, hyphenate: false, body)
 #let nsub(body) = text(size: 5.5pt, fill: rgb("546E7A"), hyphenate: false, body)
@@ -305,7 +305,7 @@ La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado 
   nsub[#subtext]
 }))
 
-El sistema opera en dos fases secuenciales. La @fig:jepa muestra la Fase 1, donde tres entradas ---la observación actual $o_t$, la acción ejecutada $a_t$ y la observación futura $o_(t+1)$--- alimentan dos codificadores paralelos. El encoder online produce la representación latente $z_t$, mientras el target encoder (cuyos pesos se actualizan por EMA del online) genera $z_(t+1)$ con stop-gradient. El predictor recibe $z_t$ y $a_t$ como condición y debe reconstruir $z_(t+1)$, minimizando la pérdida MSE entre predicción y objetivo. Dos cabezas auxiliares (Aux+Opp) con pérdida BCE anclan el espacio latente y previenen el colapso representacional junto con VICReg. La conexión EMA entre ambos codificadores garantiza que el target siga al online sin retropropagación directa.
+El sistema opera en dos fases secuenciales. La @fig:jepa muestra la Fase 1, donde tres entradas ---la observación actual $o_t$, la acción ejecutada $a_t$ y la observación futura $o_(t+1)$--- alimentan dos codificadores paralelos. El encoder online produce la representación latente $z_t$, mientras el target encoder (cuyos pesos se actualizan por EMA del online @grill2020byol) genera $z_(t+1)$ con stop-gradient. El predictor recibe $z_t$ y $a_t$ como condición y debe reconstruir $z_(t+1)$, minimizando la pérdida MSE entre predicción y objetivo. Dos cabezas auxiliares (Aux+Opp) con pérdida BCE anclan el espacio latente y previenen el colapso representacional junto con VICReg @bardes2022vicreg. La conexión EMA entre ambos codificadores garantiza que el target siga al online sin retropropagación directa.
 
 #figure(
   align(center)[
@@ -386,7 +386,7 @@ La @fig:a2c muestra la Fase 2, donde el encoder preentrenado se congela por comp
 
 == JEPA: Joint-Embedding Predictive Architecture
 
-El componente central del sistema es `SmeshJEPA`, una adaptación de la arquitectura JEPA (LeCun, 2023) a datos de baja dimensionalidad. A diferencia de las implementaciones originales orientadas a imágenes, la variante propuesta opera directamente sobre las 53 dimensiones de observación del entorno.
+El componente central del sistema es `SmeshJEPA`, una adaptación de la arquitectura JEPA @lecun2022path a datos de baja dimensionalidad. A diferencia de las implementaciones originales orientadas a imágenes @assran2023ijepa @bardes2024vjepa, la variante propuesta opera directamente sobre las 53 dimensiones de observación del entorno.
 
 El modelo consta de los siguientes componentes:
 
@@ -415,31 +415,31 @@ El modelo total tiene aproximadamente 101,892 parámetros en preentrenamiento (i
 
 El preentrenamiento JEPA opera sobre secuencias de trayectorias grabadas de partidas reales. Para cada paso temporal $t$ en la secuencia:
 
-1. *Codificación online*. El encoder online (MLP de 3 capas: 53 $->$ 128 $->$ 128 $->$ 64 con activaciones GELU) mapea la observación normalizada $o_t$ al espacio latente $z_t in RR^64$.
+1. *Codificación online*. El encoder online (MLP de 3 capas: 53 $->$ 128 $->$ 128 $->$ 64 con activaciones GELU @hendrycks2016gelu) mapea la observación normalizada $o_t$ al espacio latente $z_t in RR^64$.
 
 2. *Codificación objetivo*. El target encoder (misma arquitectura, pesos actualizados por EMA con $tau = 0.996$) codifica la observación siguiente $o_{t+1}$ con stop-gradient, produciendo el _target_ $z_{t+1} = s g("TargetEncoder")(o_{t+1})$.
 
 3. *Predicción multi-step*. El predictor (MLP: $(z_t, a_t) -> z_{t+1}^"pred"$ donde $a_t in RR^8$ son las acciones de ambos jugadores) hace _rollout_ autoregresivo para predecir $z_{t+k}$ para $k in {1, 4, 16}$. Cada paso se pondera con pesos decrecientes $w_k$.
 
-4. *Anclaje anti-colapso*. VICReg previene que todas las representaciones colapsen a un solo punto. La AuxiliaryHead (predicción de acciones P0 desde $z_t$ con BCE) y la OpponentHead (predicción de acciones P1) anclan el espacio latente a información funcionalmente relevante.
+4. *Anclaje anti-colapso*. VICReg @bardes2022vicreg previene que todas las representaciones colapsen a un solo punto. La AuxiliaryHead (predicción de acciones P0 desde $z_t$ con BCE) y la OpponentHead (predicción de acciones P1) anclan el espacio latente a información funcionalmente relevante.
 
 5. *Pérdida total*. $L = w_("pred") sum_k w_k ||z_{t+k}^("pred") - "sg"(z_{t+k})||^2 + w_("vicreg") L_("VICReg") + w_("aux") L_("aux") + w_("opp") L_("opp")$
 
 === Congelamiento y Transferencia
 
-Tras el preentrenamiento, el encoder online se congela completamente (`requires_grad = False`). Solo los parámetros nuevos entrenados en la Fase 2 son actualizables. Este congelamiento sigue el paradigma V-JEPA 2-AC. Preservar las representaciones aprendidas durante el preentrenamiento mientras se adapta la política al entorno interactivo produce resultados superiores a entrenar todo de forma conjunta.
+Tras el preentrenamiento, el encoder online se congela completamente (`requires_grad = False`). Solo los parámetros nuevos entrenados en la Fase 2 son actualizables. Este congelamiento sigue el paradigma V-JEPA 2-AC @assran2025vjepa2. Preservar las representaciones aprendidas durante el preentrenamiento mientras se adapta la política al entorno interactivo produce resultados superiores a entrenar todo de forma conjunta.
 
 El target encoder y el predictor se descartan. Solo se conserva el encoder online (3,312 params) como extractor de características estático.
 
 === C-JEPA: Enmascaramiento a Nivel de Objeto
 
-Siguiendo la arquitectura C-JEPA (Nam/LeCun, ICML 2026), el vector latente $z$ se divide en $z_("self") + z_("opp")$, y durante el preentrenamiento se enmascara aleatoriamente uno de los dos componentes. Esto fuerza al predictor a razonar contrafactualmente sobre las interacciones entre jugadores.
+Siguiendo la arquitectura C-JEPA @nam2026cjepa, el vector latente $z$ se divide en $z_("self") + z_("opp")$, y durante el preentrenamiento se enmascara aleatoriamente uno de los dos componentes. Esto fuerza al predictor a razonar contrafactualmente sobre las interacciones entre jugadores.
 
 === TD-JEPA: Predictor Condicionado por Política
 
-El predictor extendido TD-JEPA (Bagatella et al., ICLR 2026) incorpora un `opp_encoder` que codifica el estilo del oponente: $T(z, a, z_("opp")) -> z'$. Esto permite modelar dinámicas específicas por oponente en el espacio latente.
+El predictor extendido TD-JEPA @bagatella2026tdjepa incorpora un `opp_encoder` que codifica el estilo del oponente: $T(z, a, z_("opp")) -> z'$. Esto permite modelar dinámicas específicas por oponente en el espacio latente.
 
-== Clonación de Comportamiento (BC)
+== Clonación de Comportamiento (BC) @pomerleau1989alvinn @ross2010imitation
 
 Sobre el codificador JEPA congelado se entrena una cabeza de política (`PolicyHead`) con 4 Bernoullis independientes (uno por botón). El modelo `JEPABCPolicy` soporta descongelamiento parcial del codificador (_unfreeze_last_n_) con tasas de aprendizaje diferenciales.
 
@@ -463,7 +463,7 @@ Resultados de BC con codificador congelado:
 
 == A2C: Advantage Actor-Critic
 
-El entrenamiento online utiliza A2C con Generalized Advantage Estimation (GAE). La clave del éxito fue un proceso iterativo de _warm-start_ progresivo, donde cada iteración del agente se inicializa desde el mejor checkpoint de la iteración anterior, incorporando gradualmente más oponentes y técnicas de regularización.
+El entrenamiento online utiliza A2C @mnih2016a3c con Generalized Advantage Estimation (GAE) @schulman2016gae. La clave del éxito fue un proceso iterativo de _warm-start_ progresivo, donde cada iteración del agente se inicializa desde el mejor checkpoint de la iteración anterior, incorporando gradualmente más oponentes y técnicas de regularización.
 
 === Flujo de Fine-tuning A2C
 
@@ -593,7 +593,7 @@ Se excluyen combinaciones inválidas (left+right, left+up/right+up) para mantene
 
 == Algoritmo de Entrenamiento
 
-El Q-learning tabular sigue la regla de actualización estándar:
+El Q-learning tabular sigue la regla de actualización estándar @sutton2018rl:
 
 $ Q(s, a) += alpha (r + gamma max_(a') Q(s', a') - Q(s, a)) $
 
@@ -659,7 +659,7 @@ Resultados de A2C vs `QTableBot` antes y después de currículum:
 
 = Planificación Latente (MPC)
 
-Se implementó planificación por modelo predictivo en el espacio latente (CEM y gradient-based Dream-MPC), utilizando el `SmeshPredictor` para hacer _rollouts_ y `RewardHead`/`ValueHeadLatent` para evaluar secuencias de acción.
+Se implementó planificación por modelo predictivo en el espacio latente (CEM @rubinstein1999cem y gradient-based Dream-MPC @hafner2020dreamer), utilizando el `SmeshPredictor` para hacer _rollouts_ y `RewardHead`/`ValueHeadLatent` para evaluar secuencias de acción.
 
 == Resultados MPC
 
@@ -723,7 +723,7 @@ Se utilizó una combinación de búsqueda manual guiada y evaluación empírica 
 
 Se observó sobreajuste significativo después de ~40 iteraciones de A2C con codificador congelado. La política alcanza 100% en evaluaciones de 10 partidas (alta varianza) pero decae a 35% en evaluación de 50 partidas. La configuración óptima de 30 iteraciones evita este problema manteniendo 82% estable en evaluaciones extensas.
 
-Con codificador descongelado (_joint_), el sobreajuste es menor pero el pico de rendimiento también baja (70% vs 82%), lo que confirma el paradigma V-JEPA 2-AC. Congelar el codificador y entrenar solo los parámetros nuevos produce resultados superiores.
+Con codificador descongelado (_joint_), el sobreajuste es menor pero el pico de rendimiento también baja (70% vs 82%), lo que confirma el paradigma V-JEPA 2-AC @assran2025vjepa2. Congelar el codificador y entrenar solo los parámetros nuevos produce resultados superiores.
 
 = Interpretabilidad
 
@@ -864,7 +864,7 @@ Los resultados establecen una jerarquía de fuerza clara:
 
 El presente trabajo demuestra que la combinación de preentrenamiento JEPA con fine-tuning A2C constituye una arquitectura efectiva para agentes en entornos de combate competitivos de baja dimensionalidad. Los hallazgos principales son:
 
-- *El paradigma preentrenar-then-finetune (V-JEPA 2-AC) es válido en baja dimensionalidad*. Congelar el codificador JEPA y entrenar solo la política con A2C produce resultados superiores a entrenar todo de forma conjunta.
+- *El paradigma preentrenar-then-finetune (V-JEPA 2-AC) @assran2025vjepa2 es válido en baja dimensionalidad*. Congelar el codificador JEPA y entrenar solo la política con A2C produce resultados superiores a entrenar todo de forma conjunta.
 
 - *El warm-start progresivo es esencial*. Cada mejora en el agente requiere inicializarse desde el mejor checkpoint anterior. Entrenar desde cero contra 5 oponentes simultáneos solo produce 3-23% contra Q-Table bots. El warm-start progresivo (7 fases) alcanza 100%.
 
@@ -879,3 +879,5 @@ El presente trabajo demuestra que la combinación de preentrenamiento JEPA con f
 == Recomendación Final
 
 El modelo elegido es `Curriculum+BC_reg A2C` con codificador JEPA congelado, 30 iteraciones, y 5 oponentes en currículum. Este agente (checkpoint `best_all_opp.pt`, 36,100 parámetros) es el único que derrota a todos los oponentes de evaluación en partidas de 3 stocks, con tasas de victoria de 96-100%.
+
+#bibliography("refs.bib", style: "ieee")
