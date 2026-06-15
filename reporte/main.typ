@@ -211,6 +211,11 @@ Estas limitaciones hacen que, incluso con sus hiperparámetros calibrados para l
 
 La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado en V-JEPA 2-AC, donde un codificador JEPA se preentrena con aprendizaje autosupervisado y luego se congela para entrenar una política de acción sobre sus representaciones latentes.
 
+#figure(
+  image("imgs/model_architecture.svg", width: 100%),
+  caption: [Arquitectura completa del modelo. Fase 1 (naranja): preentrenamiento JEPA autosupervisado. Fase 2 (azul): fine-tuning A2C con encoder congelado.],
+)
+
 == JEPA: Joint-Embedding Predictive Architecture
 
 El componente central del sistema es `SmeshJEPA`, una adaptación de la arquitectura JEPA (LeCun, 2023) a datos de baja dimensionalidad. A diferencia de las implementaciones originales orientadas a imágenes, la variante propuesta opera directamente sobre las 53 dimensiones de observación del entorno.
@@ -227,16 +232,36 @@ El modelo consta de los siguientes componentes:
     fill: grayc.lighten(50%),
     columns: (2fr, 1fr, 4fr),
     table.header(hc[Componente], hc[Params], hc[Descripción]),
-    [SmeshEncoder], [3,312], [Codificador MLP/GRU: obs $->$ $z$ (dim latente = 16)],
+    [SmeshEncoder], [3,312], [Codificador MLP/GRU: obs $->$ $z$ (dim latente = 64)],
     [SmeshTargetEncoder], [3,312], [Codificador objetivo con actualización EMA ($tau = 0.996$)],
-    [SmeshPredictor], [--], [Predictor: $(z_t, a_t) -> z_{t+1}$ (dinámica latente)],
-    [AuxiliaryHead], [4,420], [Predicción de acciones P0 desde $z$ (anclaje anti-colapso)],
-    [OpponentHead], [--], [Predicción de acciones P1 binarias desde $z$ (84% exactitud)],
+    [SmeshPredictor], [23,432], [Predictor: $(z_t, a_t) -> z_{t+1}$ (dinámica latente, 72 $->$ 128 $->$ 128 $->$ 64)],
+    [AuxiliaryHead], [4,228], [Predicción de acciones P0 desde $z$ (anclaje anti-colapso, 64 $->$ 32 $->$ 4)],
+    [OpponentHead], [4,228], [Predicción de acciones P1 binarias desde $z$ (84% exactitud, 64 $->$ 32 $->$ 4)],
     [VICRegLoss], [--], [Regularización varianza-invarianza-covarianza anti-colapso],
   )
 )
 
-El modelo total tiene aproximadamente 47,264 parámetros, lo que permite inferencia en tiempo real en CPU.
+El modelo total tiene aproximadamente 101,892 parametros en preentrenamiento (incluyendo target encoder y predictor), lo que permite inferencia en tiempo real en CPU.
+
+=== Flujo de Preentrenamiento
+
+El preentrenamiento JEPA opera sobre secuencias de trayectorias grabadas de partidas reales. Para cada paso temporal $t$ en la secuencia:
+
+1. *Codificación online*. El encoder online (MLP de 3 capas: 53 $->$ 128 $->$ 128 $->$ 64 con activaciones GELU) mapea la observación normalizada $o_t$ al espacio latente $z_t in RR^64$.
+
+2. *Codificación objetivo*. El target encoder (misma arquitectura, pesos actualizados por EMA con $tau = 0.996$) codifica la observación siguiente $o_{t+1}$ con stop-gradient, produciendo el _target_ $z_{t+1} = s g("TargetEncoder")(o_{t+1})$.
+
+3. *Predicción multi-step*. El predictor (MLP: $(z_t, a_t) -> z_{t+1}^"pred"$ donde $a_t in RR^8$ son las acciones de ambos jugadores) hace _rollout_ autoregresivo para predecir $z_{t+k}$ para $k in {1, 4, 16}$. Cada paso se pondera con pesos decrecientes $w_k$.
+
+4. *Anclaje anti-colapso*. VICReg previene que todas las representaciones colapsen a un solo punto. La AuxiliaryHead (predicción de acciones P0 desde $z_t$ con BCE) y la OpponentHead (predicción de acciones P1) anclan el espacio latente a información funcionalmente relevante.
+
+5. *Pérdida total*. $L = w_("pred") sum_k w_k ||z_{t+k}^("pred") - "sg"(z_{t+k})||^2 + w_("vicreg") L_("VICReg") + w_("aux") L_("aux") + w_("opp") L_("opp")$
+
+=== Congelamiento y Transferencia
+
+Tras el preentrenamiento, el encoder online se congela completamente (`requires_grad = False`). Solo los parametros nuevos entrenados en la Fase 2 son actualizables. Este congelamiento sigue el paradigma V-JEPA 2-AC. Preservar las representaciones aprendidas durante el preentrenamiento mientras se adapta la politica al entorno interactivo produce resultados superiores a entrenar todo de forma conjunta.
+
+El target encoder y el predictor se descartan. Solo se conserva el encoder online (3,312 params) como extractor de caracteristicas estático.
 
 === C-JEPA: Enmascaramiento a Nivel de Objeto
 
@@ -271,6 +296,24 @@ Resultados de BC con codificador congelado:
 == A2C: Advantage Actor-Critic
 
 El entrenamiento online utiliza A2C con Generalized Advantage Estimation (GAE). La clave del éxito fue un proceso iterativo de _warm-start_ progresivo, donde cada iteración del agente se inicializa desde el mejor checkpoint de la iteración anterior, incorporando gradualmente más oponentes y técnicas de regularización.
+
+=== Flujo de Fine-tuning A2C
+
+En cada iteración de entrenamiento A2C, el agente juega partidas reales contra un oponente en el entorno SmeshLiteEnv con los wrappers NormalizeObs y DenseReward. El ciclo de entrenamiento por iteración es:
+
+1. *Recolección de episodios*. El agente (inicializado desde el checkpoint anterior) juega $N$ partidas contra el oponente actual. Cada episodio se almacena como una secuencia de transiciones $(o_t, a_t, r_t)$.
+
+2. *Cómputo de ventajas*. Para cada transición, se calcula la ventaja GAE $A_t = sum_(l=0)^(T-t-1) (gamma lambda)^l delta_{t+l}$ donde $delta_t = r_t + gamma V(s_{t+1}) - V(s_t)$ es el error TD, con $gamma = 0.99$ y $lambda = 0.95$.
+
+3. *Actualización de política*. La PolicyHead (64 $->$ 64 $->$ 4, 4,420 params) produce logits para 4 Bernoullis independientes. La pérdida del actor es $L_"actor" = -1/N sum_t A_t log pi(a_t | s_t) + 0.02 H(pi)$ donde $H$ es la entropia que mantiene exploración.
+
+4. *Actualización de valor*. La ValueHead (53 $->$ 64 $->$ 1, 3,521 params) opera sobre la observación cruda (no sobre el latente) y se entrena con MSE contra los retornos descontados $G_t = sum_{l=0} r_{t+l} gamma^l$.
+
+5. *BC regularización selectiva*. Con $lambda = 0.5$, la pérdida total incluye BCE contra los datos mirror-augmented de SmeshBot, $L = L_"actor" + L_"critic" + 0.5 L_"BC"$. Los frames de edge-guard se _down-weight_ por un factor de 0.1 para no reforzar la pasividad central del experto.
+
+6. *Evaluación*. Se juegan 50 partidas para medir el win rate. Si el WR supera al checkpoint anterior, se guarda como nuevo mejor checkpoint.
+
+La recompensa densa (DenseReward) descompone la señal esparza del motor (KO/death) en 15+ términos continuos: daño infligido/recibido, recompensa por KO, penalización por muerte, proximidad al oponente, recompensa de ataque, penalización por no daño, urgencia creciente, presión de borde, combos, presión de hitstun, penalización por fuera del escenario, ataque aéreo, edge-guarding, penalización por persecución fuera del escenario, urgencia de recuperación y control de vuelo.
 
 === Warm-Start Progresivo
 
@@ -584,7 +627,7 @@ _Leyenda_. `--` indica combate espejo. 50 partidas por celda.
 - *QTable-RR $->$ JEPA+Aux+BC*: La clonación de comportamiento sin entrenamiento online es incapaz de replicar el desempeño del Q-Table. El BC solo logra 6% vs Smesh Bot (vs 100% del Q-Table). La ventaja del Q-Table es que aprende _durante_ el juego. El BC solo imita pero no adapta.
 - *JEPA+BC $->$ A2C Smesh-only*: El paso de offline a online es el salto más grande: 6% $->$ 93% vs Smesh Bot. El fine-tuning A2C sobre el codificador JEPA congelado añade adaptabilidad que el BC solo no tiene. Sin embargo, el agente solo vence a un oponente a la vez (0% vs Q-Table bots).
 - *A2C Smesh-only $->$ A2C curriculum (GRU)*: El codificador GRU captura dependencias temporales y logra 100% vs QTable-RR con dominancia total (3 stocks restantes), pero es débil vs Smesh Bot (20%). El MLP es mejor vs Smesh (93% vs 20%). El GRU es mejor vs QTable-RR (100% dominancia vs 0%). Son perfiles complementarios.
-- *A2C $->$ Curriculum+BC_reg (MLP)*: La combinación de BC regularización + curriculum secuencial sobre el MLP completa la conquista. El agente vence a los 5 oponentes, incluyendo QTable-Smesh (0% $->$ 100%). Cada oponente se domina _completamente_ antes de avanzar al siguiente.
+- *A2C $->$ Curriculum+BC_reg (MLP)*. La combinación de BC regularización + curriculum secuencial sobre el MLP completa la conquista. El agente vence a los 5 oponentes, incluyendo QTable-Smesh (0% $->$ 100%). Cada oponente se domina _completamente_ antes de avanzar al siguiente.
 
 === Composición de Victorias por Stocks Restantes
 
