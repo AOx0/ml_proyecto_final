@@ -66,20 +66,24 @@ La ausencia de esta capacidad tiene consecuencias medibles. *Splatoon 3*, que pr
 
 *Ultra Mega Smesh* es un juego de plataforma web con referencias explícitas a Super Smash Bros., diseñado originalmente con fines educativos. Su mecánica simplificada — cuatro botones de acción y cinco ataques disponibles, frente a los más de dieciséis ataques por personaje del título original — lo convierte en un entorno controlado e idóneo para experimentación.
 
-Con el objetivo de facilitar su aplicación en aprendizaje automático, se desarrolló un port en Python que abstrae las físicas y comportamientos centrales del juego web, exponiéndolos a través de una interfaz compatible con Gymnasium. Este entorno permite iterar y entrenar modelos de forma eficiente sin la sobrecarga computacional ni la complejidad de acceso que implicaría trabajar directamente sobre el juego original.
-
-#grid2(
+#grid(
+  columns: (1fr, 1fr),
+  gutter: 1em,
+  [
+    Con el objetivo de facilitar su aplicación en aprendizaje automático, se desarrolló un port en Python que abstrae las físicas y comportamientos centrales del juego web, exponiéndolos a través de una interfaz compatible con Gymnasium. Este entorno permite iterar y entrenar modelos de forma eficiente sin la sobrecarga computacional ni la complejidad de acceso que implicaría trabajar directamente sobre el juego original.
+  ],
   figure(
-    image("imgs/juego_original.png", width: 48%),
+    image("imgs/juego_original.png", width: 100%),
     caption: [Juego original (Ultra Mega Smesh, plataforma web)],
   ),
   figure(
-    image("imgs/juego_lite.png", width: 48%),
+    image("imgs/juego_lite.png", width: 100%),
     caption: [Port en Python (SmeshLite, entorno Gymnasium)],
   ),
+  [
+    El entorno virtualizado mantiene las mismas físicas de movimiento, ataque, daño por porcentaje y eliminación por borde (_blast zone_) que el juego original, pero expone el estado completo como un vector de 53 dimensiones y recibe acciones discretas de 4 botones. Esta abstracción permite entrenar agentes de RL sin depender de percepción visual.
+  ],
 )
-
-Uno de los desafíos centrales durante el desarrollo del juego fue la creación de un agente capaz de reaccionar y adaptarse al estilo de juego del jugador humano, con el fin de ofrecer una dificultad progresiva y genuinamente desafiante. En este contexto, el presente trabajo propone el entrenamiento de un agente mediante aprendizaje por refuerzo (reinforcement learning) sobre el entorno virtualizado de SmeshLite, con el objetivo de superar el desempeño del agente algorítmico actualmente implementado en el proyecto.
 
 == Descripción de Variables
 
