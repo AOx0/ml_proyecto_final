@@ -592,7 +592,7 @@ Y contra el agente V1 SOTA (`Curriculum+BC_reg`):
   )
 )
 
-El hallazgo principal es que la ingeniería de features (`DeepQ-v2`, 47 dims) y las representaciones aprendidas (JEPA+A2C, 53 dims $->$ 64 latentes) superan consistentemente a la observación cruda (`PPOBot`, 22 dims). La correlación entre dimensionalidad efectiva del input y desempeño es clara: el Q-Table con 504 estados discretos y `DeepQ-v2` con 47 features continuos son los más fuertes, mientras que `PPOBot` con 22 dimensiones crudas es el más débil.
+El hallazgo principal es que la ingeniería de features (`DeepQ-v2`, 47 dims) y las representaciones aprendidas (JEPA+A2C, 53 dims $->$ 64 latentes) superan consistentemente a la observación cruda (`PPOBot`, 22 dims). La correlación entre dimensionalidad efectiva del input y desempeño es clara. El Q-Table con 504 estados discretos y `DeepQ-v2` con 47 features continuos son los más fuertes, mientras que `PPOBot` con 22 dimensiones crudas es el más débil.
 
 `DeepQ-v2` es el modelo profundo más fuerte. Su win rate de 45% contra QTable-Smesh demuestra que el dueling DQN con ingeniería de features aprende patrones de combate genuinamente efectivos. Contra el agente V1 SOTA, `DeepQ-v2` gana el 90% de las partidas, lo que lo convierte en el único oponente profundo que representa un desafío real. Su ventaja proviene de la codificación de 47 dimensiones que captura información derivada (altura relativa, diferencia de daño, distancias al borde) que el agente JEPA+A2C no recibe directamente como input, pero que puede aprender en su espacio latente de 64 dimensiones.
 
@@ -658,7 +658,7 @@ El sistema opera en dos fases secuenciales. La @fig:jepa muestra la Fase 1, dond
   caption: [Fase 1. Preentrenamiento JEPA autosupervisado. El encoder online (MLP 53>128>128>64, 3,312 params) mapea $o_t$ a $z_t$, el target encoder (EMA, tau=0.996) produce $z_(t+1)$ con stop-gradient, y el predictor (23K, multi-step k en {1,4,16}) condicionado en $z_t, a_t$ predice $z_(t+1)$ minimizando MSE. Las heads auxiliares (Aux+Opp, BCE) y VICReg anti-colapso anclan el espacio latente.],
 ) <fig:jepa>
 
-La @fig:a2c muestra la Fase 2, donde el encoder preentrenado se congela por completo y solo se entrenan dos cabezas nuevas. La observación $o_t$ fluye por el encoder congelado hacia la `PolicyHead`, que produce $pi(a|s)$ como cuatro Bernoullis independientes (uno por botón). En paralelo, la `ValueHead` recibe la observación cruda (no el latente) y estima $V(s)$. Tres mecanismos complementarios guían el aprendizaje online: la recompensa densa (`DenseReward`) alimenta la señal de ventaja al crítico, la regularización BC previene el olvido catastrófico contra los datos expertos de `SmeshBot`, y el currículum secuencial expande progresivamente el conjunto de oponentes.
+La @fig:a2c muestra la Fase 2, donde el encoder preentrenado se congela por completo y solo se entrenan dos cabezas nuevas. La observación $o_t$ fluye por el encoder congelado hacia la `PolicyHead`, que produce $pi(a|s)$ como cuatro Bernoullis independientes (uno por botón). En paralelo, la `ValueHead` recibe la observación cruda (no el latente) y estima $V(s)$. Tres mecanismos complementarios guían el aprendizaje online. La recompensa densa (`DenseReward`) alimenta la señal de ventaja al crítico, la regularización BC previene el olvido catastrófico contra los datos expertos de `SmeshBot`, y el currículum secuencial expande progresivamente el conjunto de oponentes.
 
 #figure(
   align(center)[
@@ -710,9 +710,9 @@ El modelo consta de los siguientes componentes:
     fill: grayc.lighten(50%),
     columns: (2fr, 1fr, 4fr),
     table.header(hc[Componente], hc[Parámetros], hc[Descripción]),
-    [SmeshEncoder], [3,312], [Codificador MLP/GRU: obs $->$ $z$ (dim latente = 64)],
+    [SmeshEncoder], [3,312], [Codificador MLP/GRU que mapea obs $->$ $z$ (dim latente = 64)],
     [SmeshTargetEncoder], [3,312], [Codificador objetivo con actualización EMA ($tau = 0.996$)],
-    [SmeshPredictor], [23,432], [Predictor: $(z_t, a_t) -> z_{t+1}$ (dinámica latente, 72 $->$ 128 $->$ 128 $->$ 64)],
+    [SmeshPredictor], [23,432], [Predictor que mapea $(z_t, a_t) -> z_{t+1}$ (dinámica latente, 72 $->$ 128 $->$ 128 $->$ 64)],
     [AuxiliaryHead], [4,228], [Predicción de acciones P0 desde $z$ (anclaje anti-colapso, 64 $->$ 32 $->$ 4)],
     [OpponentHead], [4,228], [Predicción de acciones P1 binarias desde $z$ (84% exactitud, 64 $->$ 32 $->$ 4)],
     [VICRegLoss], [--], [Regularización varianza-invarianza-covarianza anti-colapso],
@@ -725,11 +725,11 @@ El modelo total tiene aproximadamente 101,892 parámetros en preentrenamiento (i
 
 El preentrenamiento JEPA opera sobre secuencias de trayectorias grabadas de partidas reales. Para cada paso temporal $t$ en la secuencia:
 
-1. *Codificación online*. El encoder online (MLP de 3 capas: 53 $->$ 128 $->$ 128 $->$ 64 con activaciones GELU @hendrycks2016gelu) mapea la observación normalizada $o_t$ al espacio latente $z_t in RR^64$.
+1. *Codificación online*. El encoder online (MLP de 3 capas, 53 $->$ 128 $->$ 128 $->$ 64 con activaciones GELU @hendrycks2016gelu) mapea la observación normalizada $o_t$ al espacio latente $z_t in RR^64$.
 
 2. *Codificación objetivo*. El target encoder (misma arquitectura, pesos actualizados por EMA con $tau = 0.996$) codifica la observación siguiente $o_{t+1}$ con stop-gradient, produciendo el _target_ $z_{t+1} = s g("TargetEncoder")(o_{t+1})$.
 
-3. *Predicción multi-step*. El predictor (MLP: $(z_t, a_t) -> z_{t+1}^"pred"$ donde $a_t in RR^8$ son las acciones de ambos jugadores) hace _rollout_ autoregresivo para predecir $z_{t+k}$ para $k in {1, 4, 16}$. Cada paso se pondera con pesos decrecientes $w_k$.
+3. *Predicción multi-step*. El predictor (MLP, $(z_t, a_t) -> z_{t+1}^"pred"$ donde $a_t in RR^8$ son las acciones de ambos jugadores) hace _rollout_ autoregresivo para predecir $z_{t+k}$ para $k in {1, 4, 16}$. Cada paso se pondera con pesos decrecientes $w_k$.
 
 4. *Anclaje anti-colapso*. VICReg @bardes2022vicreg previene que todas las representaciones colapsen a un solo punto. La AuxiliaryHead (predicción de acciones P0 desde $z_t$ con BCE) y la OpponentHead (predicción de acciones P1) anclan el espacio latente a información funcionalmente relevante.
 
@@ -760,7 +760,7 @@ Siguiendo la arquitectura C-JEPA @nam2026cjepa, el vector latente $z$ se divide 
 
 ==== TD-JEPA: Predictor Condicionado por Política
 
-El predictor extendido TD-JEPA @bagatella2026tdjepa incorpora un `opp_encoder` que codifica el estilo del oponente: $T(z, a, z_("opp")) -> z'$. Esto permite modelar dinámicas específicas por oponente en el espacio latente. Su evaluación conjunta con C-JEPA (sección anterior) muestra que la información adicional del oponente no mejora el desempeño. En el contexto del MPC (sección de Planificación Latente), la OpponentHead ayuda con horizontes de planificación largos ($H >= 5$) pero perjudica con horizontes cortos ($H = 3$), porque los errores de predicción del oponente corrompen el _rollout_ más de lo que la información beneficia.
+El predictor extendido TD-JEPA @bagatella2026tdjepa incorpora un `opp_encoder` que codifica el estilo del oponente, $T(z, a, z_("opp")) -> z'$. Esto permite modelar dinámicas específicas por oponente en el espacio latente. Su evaluación conjunta con C-JEPA (sección anterior) muestra que la información adicional del oponente no mejora el desempeño. En el contexto del MPC (sección de Planificación Latente), la OpponentHead ayuda con horizontes de planificación largos ($H >= 5$) pero perjudica con horizontes cortos ($H = 3$), porque los errores de predicción del oponente corrompen el _rollout_ más de lo que la información beneficia.
 
 === Clonación de Comportamiento (BC) @pomerleau1989alvinn @ross2010imitation
 
@@ -806,7 +806,7 @@ En cada iteración de entrenamiento A2C, el agente juega partidas reales contra 
 
 6. *Evaluación*. Se juegan 50 partidas para medir el win rate. Si el WR supera al checkpoint anterior, se guarda como nuevo mejor checkpoint.
 
-La recompensa densa (DenseReward) descompone la señal esparza del motor (KO/death) en 15+ términos continuos: daño infligido/recibido, recompensa por KO, penalización por muerte, proximidad al oponente, recompensa de ataque, penalización por no daño, urgencia creciente, presión de borde, combos, presión de hitstun, penalización por fuera del escenario, ataque aéreo, edge-guarding, penalización por persecución fuera del escenario, urgencia de recuperación y control de vuelo.
+La recompensa densa (DenseReward) descompone la señal esparza del motor (KO/death) en 15+ términos continuos (daño infligido/recibido, recompensa por KO, penalización por muerte, proximidad al oponente, recompensa de ataque, penalización por no daño, urgencia creciente, presión de borde, combos, presión de hitstun, penalización por fuera del escenario, ataque aéreo, edge-guarding, penalización por persecución fuera del escenario, urgencia de recuperación y control de vuelo).
 
 ==== Warm-Start Progresivo
 
@@ -873,7 +873,7 @@ La configuración del agente campeón combina los siguientes elementos.
 
 *Recompensas anti-stall*. Urgencia creciente, penalización por no infligir daño, recompensa de ataque aéreo.
 
-Parámetros del agente: 36,100. Checkpoint `best_all_opp.pt`.
+Parámetros del agente, 36,100. Checkpoint `best_all_opp.pt`.
 
 
 == Planificación Latente (MPC)
@@ -1018,7 +1018,7 @@ _Leyenda_. `--` indica combate espejo. 50 partidas por celda.
 - *Smesh Bot $->$ QTable-RR*: Incluso el Q-learning tabular más simple supera las reglas _hardcodeadas_. El Q-Table domina a Smesh Bot (100%), confirmando que el aprendizaje online desde experiencia supera la programación explícita.
 - *QTable-RR $->$ modelos profundos*: Los modelos DQN y PPO, a pesar de usar redes neuronales, no superan al Q-Table. `DeepQ-v2` (47 dims, dueling DQN) logra 45% vs QT-Smesh pero 0% vs Random. `DoubleDQ` alcanza 95% vs QT-RR pero 5% vs Smesh. `PPOBot` (22 dims) solo supera a ChaserBot. La ingeniería de features del DQN produce desempeño competitivo contra ciertos oponentes, pero la falta de currículum secuencial impide la generalización. El Q-Table, en cambio, aprende de forma continua y se adapta a cada oponente durante el juego.
 - *Modelos profundos $->$ JEPA+Aux+BC*: La clonación de comportamiento sin entrenamiento online es incapaz de replicar el desempeño de ningún modelo previo. El BC solo logra 6% vs Smesh Bot (vs 100% del Q-Table, 45% del `DeepQ-v2`). Sin embargo, el BC se entrena sobre representaciones latentes preentrenadas por JEPA, que no requieren ingeniería manual de features a diferencia de los modelos DQN.
-- *JEPA+BC $->$ A2C `Smesh-only`*: El paso de offline a online es el salto más grande: 6% $->$ 93% vs Smesh Bot. El fine-tuning A2C sobre el codificador JEPA congelado añade adaptabilidad que el BC solo no tiene. Sin embargo, el agente solo vence a un oponente a la vez (0% vs Q-Table bots).
+- *JEPA+BC $->$ A2C `Smesh-only`*: El paso de offline a online es el salto más grande, de 6% $->$ 93% vs Smesh Bot. El fine-tuning A2C sobre el codificador JEPA congelado añade adaptabilidad que el BC solo no tiene. Sin embargo, el agente solo vence a un oponente a la vez (0% vs Q-Table bots).
 - *A2C `Smesh-only` $->$ ``A2C currículum` (GRU)`*: El codificador GRU captura dependencias temporales y logra 100% vs QTable-RR con dominancia total (3 stocks restantes), pero es débil vs Smesh Bot (20%). El MLP es mejor vs Smesh (93% vs 20%). El GRU es mejor vs QTable-RR (100% dominancia vs 0%). Son perfiles complementarios.
 - *A2C $->$ `Curriculum+BC_reg` (MLP)*. La combinación de BC regularización + currículum secuencial sobre el MLP completa la conquista. El agente vence a los 5 oponentes, incluyendo QTable-Smesh (0% $->$ 100%). Cada oponente se domina _completamente_ antes de avanzar al siguiente.
 
