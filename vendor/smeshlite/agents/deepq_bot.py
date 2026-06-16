@@ -147,7 +147,7 @@ _ACTIONS: tuple[tuple[bool, bool, bool, bool], ...] = (
 class DeepQBot(CharacterBrain):
     """DQN brain (PyTorch MLP). Reuse one instance across matches to keep learning."""
 
-    BRAIN_NAME = "Deep Q Bot"
+    BRAIN_NAME = "Deep Q Bot v1"
 
     N_ACTIONS = len(_ACTIONS)
     OBS_DIM = OBS_DIM

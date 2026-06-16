@@ -22,6 +22,7 @@ from smeshlite.core.brain import (
 )
 
 
+# ctx:annotate SB3BrainTemplate
 class SB3BrainTemplate(CharacterBrain):
     """
     Drives inputs from a trained SB3 model (e.g. PPO) using the same

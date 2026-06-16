@@ -1,6 +1,7 @@
 # Model checkpoints (large binary files)
 checkpoints/*.pt
 checkpoints/**/*.pt
+*.zip
 !checkpoints/.gitkeep
 
 # Data files
