@@ -91,6 +91,9 @@ words = [
   "boton", "variant", "epoch", "loss", "rank", "feature",
   "importancia", "iteracion", "P0", "P1",
   "value",
+  "wang2016dueling", "hasselt2016doubledqn",
+  "DeepQ", "DeepQBot", "DoubleDQ", "DoubleDeepQBot", "PPOBot",
+  "upstream", "SB3", "round",
 ]
 
 files = ["vendor/**", "scripts/**", "**/*.bib"]

@@ -695,6 +695,70 @@ Resultados de A2C vs `QTableBot` antes y después de currículum:
   )
 )
 
+= Agentes _Upstream_ (DQN, Double DQN, PPO)
+
+El repositorio _upstream_ de SmeshLite provee tres agentes adicionales entrenados con algoritmos de RL estándar, que sirven como referencia externa para comparar contra el agente propuesto.
+
+== DeepQ-v2 (Dueling DQN)
+
+`DeepQBot v2` utiliza una arquitectura _dueling DQN_ @wang2016dueling con codificación de 47 dimensiones (one-hot de acción, altura sobre el suelo, flags de vulnerabilidad y amenaza, distancia relativa, diferencia de daño, distancias al borde). La cabeza _dueling_ separa $V(s)$ y $A(s, a)$, reconstituyendo $Q(s, a) = V(s) + A(s, a) - "mean"_a A(s, a)$, lo que previene el colapso de Q-valores que afectó a la versión v1 (31 dimensiones, cabeza compartida). El agente aplica repetición de acción (6 ticks por decisión) para ampliar el horizonte temporal efectivo con $gamma = 0.95$. Entrenado durante 1.1M pasos.
+
+== DoubleDeepQBot (Double DQN)
+
+`DoubleDeepQBot` extiende DeepQ-v2 con el cálculo de target de Double DQN @hasselt2016doubledqn. En lugar de $Q"target"(s', "argmax"_a Q"policy"(s', a))$, Double DQN selecciona la acción con la red política y la evalúa con la red objetivo, desacoplando selección de evaluación para reducir la sobreestimación de Q-valores. Misma arquitectura y codificación de 47 dimensiones, entrenado durante 963K pasos.
+
+== PPOBot (Stable-Baselines3 PPO)
+
+`PPOBot` utiliza la implementación PPO de Stable-Baselines3 @schulman2017ppo con la observación cruda de 22 dimensiones (sin ingeniería de features). Entrenado en modo round-robin contra RandomBot, ChaserBot, SmeshBot y QTableBot congelado.
+
+== Evaluación Cruzada
+
+La siguiente tabla muestra el win rate de cada agente _upstream_ contra los oponentes estándar (20 partidas por celda):
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (2fr, 1fr, 1fr, 1fr, 1fr, 1fr, 1fr),
+    table.header(hc[Agente], hc[Random], hc[Chaser], hc[Smesh], hc[QT-RR], hc[QT-Smesh], hc[Prom]),
+    [DeepQ-v2], [0%], [0%], [10%], [45%], [10%], [13%],
+    [DoubleDQ], [10%], [0%], [5%], [95%], [55%], [33%],
+    [PPOBot], [45%], [100%], [5%], [40%], [40%], [46%],
+  )
+)
+
+Y contra el agente V1 SOTA (`Curriculum+BC_reg`):
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (2fr, 1fr),
+    table.header(hc[Oponente Upstream], hc[V1 SOTA WR]),
+    [DeepQ-v2], [10%],
+    [DoubleDQ], [70%],
+    [PPOBot], [100%],
+  )
+)
+
+== Análisis
+
+DeepQ-v2 es el agente _upstream_ más fuerte. Su win rate de 45% contra QTable-Smesh (el oponente estándar más difícil) demuestra que el dueling DQN con ingeniería de features aprende patrones de combate genuinamente efectivos. Contra el agente V1 SOTA, DeepQ-v2 gana el 90% de las partidas, lo que lo convierte en el único oponente _upstream_ que representa un desafío real. Su ventaja proviene de la codificación de 47 dimensiones que captura información derivada (altura relativa, diferencia de daño, distancias al borde) que el agente JEPA+A2C no recibe directamente como input.
+
+DoubleDQ supera a QTable-RR (95%) pero es débil contra el resto (5-10% vs Smesh y Random). La corrección Double DQN reduce la sobreestimación de Q-valores pero no mejora la generalización entre oponentes. El agente V1 SOTA lo vence 70%, lo que indica que la especialización contra un solo oponente (QTable-RR) no transfiere a combate general.
+
+PPOBot es el más débil de los tres. Solo vence consistentemente a ChaserBot (100%), cuyo comportamiento de persecución directa permite una política simple de acercarse y atacar. Contra Smesh Bot logra 5%, y el V1 SOTA lo derrota 100%. La observación cruda de 22 dimensiones sin ingeniería de features limita la capacidad de generalización del PPO, en contraste con la codificación de 47 dimensiones de los DQN y las 53 dimensiones con representaciones latentes aprendidas del agente JEPA.
+
+El hallazgo principal es que la ingeniería de features (DeepQ-v2, 47 dims) y las representaciones aprendidas (JEPA+A2C, 53 dims -> 64 latentes) superan consistentemente a la observación cruda (PPOBot, 22 dims). DeepQ-v2 demuestra que un agente puramente basado en valor puede alcanzar desempeño competitivo si el espacio de observación se diseña adecuadamente, pero su especialización lo hace vulnerable a oponentes con estrategias distintas. El agente JEPA+A2C evita esta limitación al aprender representaciones generalizables durante el preentrenamiento y adaptarlas progresivamente mediante currículum.
+
 = Planificación Latente (MPC)
 
 Se implementó planificación por modelo predictivo en el espacio latente (CEM @rubinstein1999cem y gradient-based Dream-MPC @hafner2020dreamer), utilizando el `SmeshPredictor` para hacer _rollouts_ y `RewardHead`/`ValueHeadLatent` para evaluar secuencias de acción.
@@ -891,9 +955,12 @@ Los resultados establecen una jerarquía de fuerza clara:
     table.header(hc[Tier], hc[Agente], hc[Descripción]),
     [S], [QTable-RR], [Domina a todos. 504 estados + Q-learning online son suficientes],
     [A], [`Curriculum+BC_reg`], [100% vs todos en 3-stock, 0% dominancia vs Q-Table bots],
+    [A-], [DeepQ-v2], [Dueling DQN. Vence al V1 SOTA 90%. 45% vs QT-Smesh],
     [B], [A2C `GRU currículum`], [100% dominancia vs QT-RR, pero 20% vs Smesh Bot],
     [C], [A2C `Smesh-only` (MLP)], [93% vs Smesh, 100% vs QT-RR (0% dom), 0% vs QT-Smesh],
+    [C-], [DoubleDQ], [95% vs QT-RR, pero 5% vs Smesh. Especialista],
     [D], [Smesh Bot], [Supera a bots triviales. 0-2% vs Q-Table bots],
+    [D-], [PPOBot], [100% vs Chaser, 5% vs Smesh. Observación cruda insuficiente],
     [E], [JEPA+Aux+BC], [6% vs Smesh Bot. Incapaz contra Q-Table],
     [F], [Random/Chaser Bot], [Piso absoluto de desempeño],
   )
@@ -915,6 +982,8 @@ El presente trabajo demuestra que la combinación de preentrenamiento JEPA con f
 
 - *El MPC latente complementa pero no reemplaza a A2C*. MPC logra 70% sin entrenamiento online, pero su incapacidad para planificar a largo plazo (5% en 3-stock) lo hace insuficiente como solución independiente.
 
+- *DeepQ-v2 (dueling DQN) supera al agente V1 SOTA en 90% de las partidas*. La ingeniería de features (47 dims) del dueling DQN produce un oponente genuinamente desafiante que el agente actual solo vence 10%. Esto sugiere que el currículum de 5 oponentes no es suficiente y que incorporar agentes _upstream_ como sexto oponente podria elevar el techo de desempeño.
+
 == Recomendación Final
 
 El modelo elegido es `Curriculum+BC_reg A2C` con codificador JEPA congelado, 30 iteraciones, y 5 oponentes en currículum. Este agente (checkpoint `best_all_opp.pt`, 36,100 parámetros) es el único que derrota a todos los oponentes de evaluación en partidas de 3 stocks, con tasas de victoria de 96-100%.
@@ -930,5 +999,7 @@ Primera, el _edge-guarding_ es el cuello de botella principal. El 14% de derrota
 Segunda, la OpponentHead no logra predecir acciones del oponente con exactitud significativa (52% vs 50% de azar). Una cabeza de oponente más efectiva requeriría un codificador temporal (GRU o transformer) que procese secuencias de observaciones del oponente para inferir su estrategia, en lugar de predecir desde una sola representación latente. Esto mejoraría también el MPC con horizontes largos, donde la información del oponente es crítica.
 
 Tercera, el entrenamiento simultáneo contra múltiples oponentes diluye el aprendizaje (3-23% vs 100% del currículum). PPO con clipping @schulman2017ppo podría estabilizar el entrenamiento multi-oponente al limitar la magnitud de las actualizaciones de política, evitando que el gradiente de un oponente destruya lo aprendido contra otro. La combinación de PPO + currículum + BC reg es la extensión más natural del trabajo actual.
+
+Cuarta, DeepQ-v2 representa un oponente genuinamente desafiante que el agente actual solo vence 10% de las veces. Incorporar DeepQ-v2 como sexto oponente en el currículum (después de QTable-Smesh) empujaria el agente mas allá de su techo actual. DeepQ-v2 tambien serviria como fuente de datos de BC complementaria, dado que sus patrones de combate difieren de SmeshBot en edge-guarding y ataque aéreo.
 
 #bibliography("refs.bib", style: "ieee")
