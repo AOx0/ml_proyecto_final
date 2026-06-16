@@ -751,7 +751,7 @@ Y contra el agente V1 SOTA (`Curriculum+BC_reg`):
 
 == Análisis
 
-`DeepQ-v2` es el agente _upstream_ más fuerte. Su win rate de 45% contra QTable-Smesh (el oponente estándar más difícil) demuestra que el dueling DQN con ingeniería de features aprende patrones de combate genuinamente efectivos. Contra el agente V1 SOTA, DeepQ-v2 gana el 90% de las partidas, lo que lo convierte en el único oponente _upstream_ que representa un desafío real. Su ventaja proviene de la codificación de 47 dimensiones que captura información derivada (altura relativa, diferencia de daño, distancias al borde) que el agente JEPA+A2C no recibe directamente como input.
+`DeepQ-v2` es el agente _upstream_ más fuerte. Su win rate de 45% contra QTable-Smesh (el oponente estándar más difícil) demuestra que el dueling DQN con ingeniería de features aprende patrones de combate genuinamente efectivos. Contra el agente V1 SOTA, `DeepQ-v2` gana el 90% de las partidas, lo que lo convierte en el único oponente _upstream_ que representa un desafío real. Su ventaja proviene de la codificación de 47 dimensiones que captura información derivada (altura relativa, diferencia de daño, distancias al borde) que el agente JEPA+A2C no recibe directamente como input.
 
 `DoubleDQ` supera a QTable-RR (95%) pero es débil contra el resto (5-10% vs Smesh y Random). La corrección Double DQN reduce la sobreestimación de `Q-valores` pero no mejora la generalización entre oponentes. El agente V1 SOTA lo vence 70%, lo que indica que la especialización contra un solo oponente (QTable-RR) no transfiere a combate general.
 
@@ -1000,6 +1000,6 @@ Segunda, la OpponentHead no logra predecir acciones del oponente con exactitud s
 
 Tercera, el entrenamiento simultáneo contra múltiples oponentes diluye el aprendizaje (3-23% vs 100% del currículum). PPO con clipping @schulman2017ppo podría estabilizar el entrenamiento multi-oponente al limitar la magnitud de las actualizaciones de política, evitando que el gradiente de un oponente destruya lo aprendido contra otro. La combinación de PPO + currículum + BC reg es la extensión más natural del trabajo actual.
 
-Cuarta, `DeepQ-v2` representa un oponente genuinamente desafiante que el agente actual solo vence 10% de las veces. Incorporar `DeepQ-v2` como sexto oponente en el currículum (después de QTable-Smesh) empujaría el agente más allá de su techo actual. Dctual. `DeepQ-v2` también serviría como fuente de datos de BC complementaria, dado que sus patrones de combate difieren de SmeshBot en edge-guarding y ataque aéreo.
+Cuarta, `DeepQ-v2` representa un oponente genuinamente desafiante que el agente actual solo vence 10% de las veces. Incorporar `DeepQ-v2` como sexto oponente en el currículum (después de QTable-Smesh) empujaría el agente más allá de su techo actual. `DeepQ-v2` también serviría como fuente de datos de BC complementaria, dado que sus patrones de combate difieren de SmeshBot en edge-guarding y ataque aéreo.
 
 #bibliography("refs.bib", style: "ieee")

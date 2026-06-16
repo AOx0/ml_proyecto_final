@@ -92,7 +92,7 @@ words = [
   "importancia", "iteracion", "P0", "P1",
   "value",
   "wang2016dueling", "hasselt2016doubledqn",
-  "DeepQ", "DeepQBot", "DoubleDQ", "DoubleDeepQBot", "PPOBot",
+  "DeepQ", "DeepQ-v", "DeepQBot", "DoubleDQ", "DoubleDeepQBot", "PPOBot",
   "DeepQ-v2", "Q-valores", "sobreestimación",
   "ChaserBot", "RandomBot",
   "upstream", "SB3", "round",

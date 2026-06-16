@@ -20,7 +20,7 @@ words = ["JEPA", "V-JEPA", "C-JEPA", "TD-JEPA", "I-JEPA", "LeCun", "Bagatella", 
   "discoverable", "BrainTemplate", "CharacterBrain", "SB3BrainTemplate",
   "QTableBot", "RandomBot", "ChaserBot",
   "wang2016dueling", "hasselt2016doubledqn",
-  "DeepQ", "DoubleDQ", "upstream", "round",
+  "DeepQ", "DeepQ-v", "DoubleDQ", "upstream", "round",
   "DeepQ-v2", "Q-valores", "sobreestimación", "PPOBot",
   "ChaserBot", "RandomBot",
 ]
