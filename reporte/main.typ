@@ -455,7 +455,7 @@ Tres agentes con redes neuronales profundas se desarrollaron en paralelo al mode
     [Observación], [47], [Codificación manual con self (21) + opponent (17) + relative (9). One-hot de acción, altura sobre suelo, flags de vulnerabilidad/amenaza, distancia relativa, diferencia de daño, distancias al borde],
     [Trunk], [47$->$32$->$8], [Red compartida con activaciones ReLU],
     [ValueHead], [8$->$1], [Estimación de $V(s)$],
-    [AdvantageHead], [8$->$8], [Estimación de $A(s, a)$, 8 acciones],
+    [`AdvantageHead`], [8$->$8], [Estimación de $A(s, a)$, 8 acciones],
     [Total], [~1.5K], [Policy net + target net (copia EMA)],
   )
 )
@@ -495,7 +495,7 @@ Tres agentes con redes neuronales profundas se desarrollaron en paralelo al mode
     [Observación], [47], [Idéntica a `DeepQ-v2` con self (21) + opponent (17) + relative (9)],
     [Trunk], [47$->$32$->$8], [Arquitectura idéntica a `DeepQ-v2`],
     [ValueHead], [8$->$1], [Estimación de $V(s)$],
-    [AdvantageHead], [8$->$8], [Estimación de $A(s, a)$, 8 acciones],
+    [`AdvantageHead`], [8$->$8], [Estimación de $A(s, a)$, 8 acciones],
     [Total], [~1.5K], [Policy net + target net (copia EMA)],
   )
 )
@@ -533,7 +533,7 @@ Tres agentes con redes neuronales profundas se desarrollaron en paralelo al mode
     columns: (2fr, 1fr, 4fr),
     table.header(hc[Componente], hc[Dim], hc[Descripción]),
     [Observación], [22], [Vector nativo de SmeshLiteEnv (Box(22,)). Sin ingeniería de features],
-    [Acciones], [4], [MultiBinary(4) para izquierda, derecha, arriba, ataque],
+    [Acciones], [4], [`MultiBinary` de 4 para izquierda, derecha, arriba, ataque],
     [Algoritmo], [--], [PPO (Stable-Baselines3), clipping $epsilon = 0.2$],
   )
 )

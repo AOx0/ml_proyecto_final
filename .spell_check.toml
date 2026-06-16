@@ -23,4 +23,5 @@ words = ["JEPA", "V-JEPA", "C-JEPA", "TD-JEPA", "I-JEPA", "LeCun", "Bagatella", 
   "DeepQ", "DeepQ-v", "DoubleDQ", "upstream", "round",
   "DeepQ-v2", "Q-valores", "sobreestimación", "PPOBot",
   "ChaserBot", "RandomBot",
+  "MultiBinary", "optimizador",
 ]
