@@ -324,9 +324,9 @@ Todos los modelos comparten el mismo entorno (SmeshLiteEnv con NormalizeObs y De
     columns: (2fr, 1fr, 1fr, 1fr, 2fr),
     table.header(hc[Modelo], hc[Obs], hc[Params], hc[Algoritmo], hc[Paradigma]),
     [Q-Table], [504 estados], [--], [Q-learning], [Tabular],
-    [`DeepQ-v2`], [47], [~1.5K], [Dueling DQN], [Valor profundo],
-    [`DoubleDQ`], [47], [~1.5K], [Double DQN], [Valor profundo],
-    [`PPOBot`], [22], [--], [PPO], [Gradiente de política],
+    [`DeepQ-v2`], [47], [3.8K], [Dueling DQN], [Valor profundo],
+    [`DoubleDQ`], [47], [3.8K], [Double DQN], [Valor profundo],
+    [`PPOBot`], [22], [11.6K], [PPO], [Gradiente de política],
     [JEPA + A2C], [53 $->$ 64], [36.1K], [JEPA + A2C], [Representaciones + actor-critic],
     [MPC], [53 $->$ 64], [101.9K], [CEM + predictor], [Planificación latente],
   )
@@ -440,7 +440,7 @@ Tres agentes con redes neuronales profundas se desarrollaron en paralelo al mode
 
 === Dueling DQN (`DeepQ-v2`)
 
-`DeepQBot v2` utiliza una arquitectura dueling DQN @wang2016dueling que separa la estimación de valor de estado $V(s)$ y ventaja por acción $A(s, a)$, reconstituyendo $Q(s, a) = V(s) + A(s, a) - "mean"_a A(s, a)$. Esta separación previene el colapso de `Q-valores` que afectó a la versión v1 (31 dimensiones, cabeza compartida).
+`DeepQBot v2` utiliza una arquitectura dueling DQN @wang2016dueling que extiende el DQN original @mnih2015dqn separando la estimación de valor de estado $V(s)$ y ventaja por acción $A(s, a)$, reconstituyendo $Q(s, a) = V(s) + A(s, a) - "mean"_a A(s, a)$. Esta separación previene el colapso de `Q-valores` que afectó a la versión v1 (31 dimensiones, cabeza compartida).
 
 #block(
   radius: 5pt,
@@ -456,13 +456,13 @@ Tres agentes con redes neuronales profundas se desarrollaron en paralelo al mode
     [Trunk], [47$->$32$->$8], [Red compartida con activaciones ReLU],
     [ValueHead], [8$->$1], [Estimación de $V(s)$],
     [`AdvantageHead`], [8$->$8], [Estimación de $A(s, a)$, 8 acciones],
-    [Total], [~1.5K], [Policy net + target net (copia EMA)],
+    [Total], [3,762], [Policy net + target net (misma arquitectura, copia EMA)],
   )
 )
 
 *Entrenamiento*. DQN estándar con experience replay (buffer 50K, batch 64), target network (copia cada 500 pasos), $epsilon$-greedy ($epsilon = 0.2$), repetición de acción (6 ticks por decisión) para ampliar el horizonte temporal efectivo con $gamma = 0.95$, y optimizador Adam ($alpha = 10^(-3)$). Entrenado durante 1.1M pasos. La recompensa replica la función de SmeshLiteEnv (daño infligido $times$ 0.01, KO +1.0, muerte $-$1.0).
 
-*Resultados*. La tabla siguiente muestra el win rate contra los oponentes estándar (20 partidas por celda):
+*Resultados*. La tabla siguiente muestra el win rate contra los oponentes estándar (20 partidas por celda, vs 50 partidas para los hitos del modelo propuesto en la sección de Comparación):
 
 #block(
   radius: 5pt,
@@ -496,13 +496,13 @@ Tres agentes con redes neuronales profundas se desarrollaron en paralelo al mode
     [Trunk], [47$->$32$->$8], [Arquitectura idéntica a `DeepQ-v2`],
     [ValueHead], [8$->$1], [Estimación de $V(s)$],
     [`AdvantageHead`], [8$->$8], [Estimación de $A(s, a)$, 8 acciones],
-    [Total], [~1.5K], [Policy net + target net (copia EMA)],
+    [Total], [3,762], [Policy net + target net (misma arquitectura, copia EMA)],
   )
 )
 
 *Entrenamiento*. Misma configuración que `DeepQ-v2` con la modificación Double DQN en el cálculo del target. Entrenado durante 963K pasos. Los demás hiperparámetros son idénticos ($alpha = 10^(-3)$, $gamma = 0.95$, $epsilon = 0.2$, action repeat = 6, buffer 50K, batch 64).
 
-*Resultados*.
+*Resultados* (20 partidas por celda).
 
 #block(
   radius: 5pt,
@@ -520,7 +520,7 @@ Tres agentes con redes neuronales profundas se desarrollaron en paralelo al mode
 
 === PPO (`PPOBot`)
 
-`PPOBot` utiliza la implementación PPO de Stable-Baselines3 @schulman2017ppo con la observación cruda de 22 dimensiones (sin ingeniería de features). El espacio de observación de 22 dimensiones corresponde al vector nativo de SmeshLiteEnv (Box(22,)), que contiene posiciones, velocidades, daño, stocks y estados de acción de ambos jugadores sin derivaciones. Entrenado en modo round-robin contra `RandomBot`, `ChaserBot`, `SmeshBot` y `QTableBot` congelado.
+`PPOBot` utiliza la implementación PPO de Stable-Baselines3 @raffin2021sb3 @schulman2017ppo con la observación cruda de 22 dimensiones (modo `obs_mode="minimal"` de SmeshLiteEnv, sin ingeniería de features). El espacio de observación de 22 dimensiones corresponde al vector nativo de SmeshLiteEnv (Box(22,)), que contiene 11 floats por jugador (posición, velocidad, daño, estado de acción, dirección). Entrenado en modo round-robin contra `RandomBot`, `ChaserBot`, `SmeshBot` y `QTableBot` congelado. La arquitectura `MlpPolicy` de SB3 consta de dos redes compartidas de 2 capas de 64 unidades cada una, produciendo 11,589 parámetros totales.
 
 #block(
   radius: 5pt,
@@ -533,14 +533,15 @@ Tres agentes con redes neuronales profundas se desarrollaron en paralelo al mode
     columns: (2fr, 1fr, 4fr),
     table.header(hc[Componente], hc[Dim], hc[Descripción]),
     [Observación], [22], [Vector nativo de SmeshLiteEnv (Box(22,)). Sin ingeniería de features],
-    [Acciones], [4], [`MultiBinary` de 4 para izquierda, derecha, arriba, ataque],
-    [Algoritmo], [--], [PPO (Stable-Baselines3), clipping $epsilon = 0.2$],
+    [Actor], [22$->$64$->$64$->$4], [Red de política con 2 capas ocultas de 64 unidades, 5,892 params],
+    [Critic], [22$->$64$->$64$->$1], [Red de valor con 2 capas ocultas de 64 unidades, 5,697 params],
+    [Total], [11,589], [Actor + Critic, entrenamiento on-policy],
   )
 )
 
 *Entrenamiento*. PPO con los hiperparámetros por defecto de SB3, round-robin contra los 4 oponentes básicos. A diferencia de los modelos DQN que usan experience replay off-policy, PPO es on-policy y recolecta trayectorias frescas antes de cada actualización.
 
-*Resultados*.
+*Resultados* (20 partidas por celda).
 
 #block(
   radius: 5pt,
@@ -557,6 +558,8 @@ Tres agentes con redes neuronales profundas se desarrollaron en paralelo al mode
 )
 
 === Análisis comparativo de modelos profundos
+
+Un resultado notable es que `DeepQ-v2` supera al agente V1 SOTA (`Curriculum+BC_reg`) en el 90% de las partidas. Este dato indica que la ingeniería de features manual (47 dimensiones derivadas) puede producir un agente más fuerte que el modelo propuesto con representaciones aprendidas, al menos en enfrentamientos directos de 1v1. Sin embargo, `DeepQ-v2` aprende una política especializada que no generaliza entre oponentes (0% vs Random, 10% vs Smesh), mientras que `Curriculum+BC_reg` alcanza 96-100% contra los 5 oponentes estándar mediante currículum secuencial. La ventaja del modelo propuesto no está en el enfrentamiento 1v1 directo, sino en la capacidad de adaptar representaciones preentrenadas a múltiples oponentes de forma progresiva.
 
 #block(
   radius: 5pt,
@@ -1042,9 +1045,9 @@ El win rate por sí solo oculta la _calidad_ de las victorias. Un agente que gan
     [QTable-RR vs QT-Smesh], [100%], [3], [21], [26], [0], [6%],
     [A2C (MLP) vs Smesh], [96%], [15], [28], [5], [2], [31%],
     [A2C (GRU) vs QT-RR], [100%], [30], [0], [0], [0], [100%],
-    [*`Curric+BC_reg` vs Smesh*], [*90%*], [*27*], [*18*], [*0*], [*5*], [*60%*],
-    [*`Curric+BC_reg` vs QT-RR*], [*100%*], [*0*], [*0*], [*50*], [*0*], [*0%*],
-    [*`Curric+BC_reg` vs QT-Smesh*], [*100%*], [*0*], [*0*], [*50*], [*0*], [*0%*],
+    [*`Curriculum+BC_reg` vs Smesh*], [*90%*], [*27*], [*18*], [*0*], [*5*], [*60%*],
+    [*`Curriculum+BC_reg` vs QT-RR*], [*100%*], [*0*], [*0*], [*50*], [*0*], [*0%*],
+    [*`Curriculum+BC_reg` vs QT-Smesh*], [*100%*], [*0*], [*0*], [*50*], [*0*], [*0%*],
   )
 )
 
@@ -1054,7 +1057,7 @@ _Dominancia_ (Dom%) = victorias con 3 stocks restantes / total de victorias. 100
 
 - *Smesh Bot vs Random*. 100% dominancia. El bot algorítmico domina a oponentes débiles sin perder stocks.
 - *A2C (GRU) vs QT-RR*. 100% win rate _y_ 100% dominancia. El GRU destruye al Q-Table, nunca pierde un stock. Contrasta con el MLP que también gana 100% pero con 0% dominancia (todas las victorias con 1 stock).
-- *`Curric+BC_reg` vs Q-Table bots*. 100% win rate, 0% dominancia. El agente necesita los 3 stocks para ganar. Contra Smesh Bot, en cambio, domina (60%).
+- *`Curriculum+BC_reg` vs Q-Table bots*. 100% win rate, 0% dominancia. El agente necesita los 3 stocks para ganar. Contra Smesh Bot, en cambio, domina (60%).
 
 #figure(
   image("imgs/stock_dominance.svg", width: 100%),

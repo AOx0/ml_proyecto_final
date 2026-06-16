@@ -96,7 +96,7 @@ words = [
   "DeepQ-v2", "Q-valores", "sobreestimación",
   "ChaserBot", "RandomBot",
   "upstream", "SB3", "round",
-  "MultiBinary", "optimizador",
+  "MultiBinary", "optimizador", "MlpPolicy",
 ]
 
 files = ["vendor/**", "scripts/**", "**/*.bib"]
