@@ -93,6 +93,8 @@ words = [
   "value",
   "wang2016dueling", "hasselt2016doubledqn",
   "DeepQ", "DeepQBot", "DoubleDQ", "DoubleDeepQBot", "PPOBot",
+  "DeepQ-v2", "Q-valores", "sobreestimación",
+  "ChaserBot", "RandomBot",
   "upstream", "SB3", "round",
 ]
 
