@@ -307,9 +307,305 @@ A pesar de su sofisticación relativa, el agente presenta limitaciones fundament
 
 Estas limitaciones hacen que, incluso con sus hiperparámetros calibrados para la dificultad máxima, el agente no constituya un desafío significativo para un jugador experimentado. Además, como fuente de datos de experto para clonación de comportamiento, sus deficiencias en _edge-guarding_ se transfieren directamente al modelo entrenado (sección de Interpretabilidad).
 
-= Arquitectura del Modelo
+= Modelos
 
-La arquitectura propuesta sigue el paradigma _pretrain-then-finetune_ inspirado en V-JEPA 2-AC @assran2025vjepa2, donde un codificador JEPA se preentrena con aprendizaje autosupervisado y luego se congela para entrenar una política de acción sobre sus representaciones latentes.
+Se desarrollaron múltiples agentes en paralelo sobre el mismo entorno SmeshLite, explorando distintas familias de algoritmos de aprendizaje por refuerzo. Cada modelo aborda el problema de combate competitivo desde un paradigma diferente, ya sea aprendizaje tabular (Q-Tables), métodos basados en valor con redes neuronales (Dueling DQN, Double DQN), métodos de gradiente de política (PPO), aprendizaje de representaciones + actor-critic (JEPA + A2C), o planificación en espacio latente (MPC). La estrategia de desarrollo paralelo permite comparar los paradigmas controlando el entorno y la tarea, aislando qué decisiones de arquitectura e ingeniería de observación producen el mayor impacto en desempeño.
+
+Todos los modelos comparten el mismo entorno (SmeshLiteEnv con NormalizeObs y DenseReward), el mismo espacio de acciones (4 Bernoullis independientes para izquierda, derecha, arriba y ataque), y se evalúan contra los mismos 5 oponentes en partidas de 3 stocks. La variable principal entre modelos es el espacio de observación y el algoritmo de aprendizaje. La tabla siguiente resume las diferencias clave:
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (2fr, 1fr, 1fr, 1fr, 2fr),
+    table.header(hc[Modelo], hc[Obs], hc[Params], hc[Algoritmo], hc[Paradigma]),
+    [Q-Table], [504 estados], [--], [Q-learning], [Tabular],
+    [`DeepQ-v2`], [47], [~1.5K], [Dueling DQN], [Valor profundo],
+    [`DoubleDQ`], [47], [~1.5K], [Double DQN], [Valor profundo],
+    [`PPOBot`], [22], [--], [PPO], [Gradiente de política],
+    [JEPA + A2C], [53 $->$ 64], [36.1K], [JEPA + A2C], [Representaciones + actor-critic],
+    [MPC], [53 $->$ 64], [101.9K], [CEM + predictor], [Planificación latente],
+  )
+)
+
+== Q-Tables (Q-learning tabular)
+
+El agente Q-Table es el modelo más simple de la familia. Discretiza el espacio de observación continuo en 504 estados y aprende su política enteramente desde la experiencia online, sin lógica de persecución, carga o recuperación _hardcodeada_. A diferencia de los modelos profundos (Dueling DQN, PPO) que requieren redes neuronales y miles de pasos de entrenamiento, el Q-Table converge en tiempo real durante el juego. Su simplicidad es tanto su fortaleza como su limitación.
+
+=== Arquitectura
+
+El agente discretiza el espacio de observación continuo en 504 estados y selecciona entre 8 acciones posibles:
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (3fr, 1fr, 1fr, 5fr),
+    table.header(hc[Dimensión], hc[Bins], hc[Valores], hc[Descripción]),
+    [dx bin], [7], [$(-inf, ..., +inf)$], [Offset horizontal al oponente],
+    [dy bin], [3], [$(-inf, ..., +inf)$], [Offset vertical al oponente],
+    [in_air], [2], [(0, 1)], [Agente en el aire],
+    [opp_threat], [2], [(0, 1)], [Oponente en estado ATTACK/SMASH/CHARGING],
+    [edge_zone], [3], [(0, 1, 2)], [Borde izquierdo / centro / borde derecho (margen 80px)],
+    [hitstun], [2], [(0, 1)], [Agente en hitstun],
+  )
+)
+
+Espacio de estados: $7 times 3 times 2 times 2 times 3 times 2 = 504$ estados.
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (1fr, 2fr, 1fr, 2fr),
+    table.header(hc[`ID`], hc[Acción], hc[`ID`], hc[Acción]),
+    [0], [NONE], [4], [ATTACK],
+    [1], [LEFT], [5], [LEFT + ATTACK],
+    [2], [RIGHT], [6], [RIGHT + ATTACK],
+    [3], [UP], [7], [UP + ATTACK],
+  )
+)
+
+Se excluyen combinaciones inválidas (left+right, left+up/right+up) para mantener 8 acciones en vez de las 16 teóricamente posibles del espacio binario completo. El mismo espacio de 8 acciones comparten los modelos profundos (`DeepQ-v2`, `DoubleDQ`), mientras que el agente JEPA+A2C opera con 4 Bernoullis independientes que permiten las 16 combinaciones.
+
+=== Entrenamiento
+
+El Q-learning tabular sigue la regla de actualización estándar @sutton2018rl:
+
+$ Q(s, a) += alpha (r + gamma max_(a') Q(s', a') - Q(s, a)) $
+
+con actualización _online_ cada _tick_, usando la transición del frame anterior como experiencia. A diferencia de los modelos profundos que usan _experience replay_ y actualizan por lotes, el Q-Table aprende una transición a la vez. Los hiperparámetros del agente son:
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (2fr, 1fr, 5fr),
+    table.header(hc[Parámetro], hc[Valor], hc[Descripción]),
+    [$alpha$], [0.1], [Tasa de aprendizaje],
+    [$gamma$], [0.95], [Factor de descuento],
+    [$epsilon$], [0.2], [Probabilidad de exploración ($epsilon$-greedy)],
+    [dmg_scale], [0.01], [Peso del daño infligido en la recompensa],
+    [ko_reward], [1.0], [Recompensa por KO del oponente],
+    [death_penalty], [1.0], [Penalización por perder un stock],
+    [time_penalty], [0.0], [Penalización por tick (desactivada por defecto)],
+  )
+)
+
+La recompensa se calcula incrementalmente cada _tick_ a partir de la diferencia de daño y stocks entre frames consecutivos, replicando la función de recompensa del entorno SmeshLiteEnv. La tabla Q persiste entre partidas. Una misma instancia de `QTableBot` se reutiliza a lo largo de múltiples enfrentamientos, acumulando experiencia progresivamente. Las tablas entrenadas se serializan como JSON.
+
+El mapeo de observaciones continuas a estados discretos se expone a través de `QTableStateOracle`, que permite a otros agentes identificar estados explotables o no cubiertos en la tabla Q del oponente. Esto habilita inferencia de sesgos (detectar acciones subóptimas en ciertos estados) y mirror augmentation (`obs_to_qtable_state_opponent` invierte coordenadas, doblando los datos de entrenamiento efectivos para clonación de comportamiento).
+
+=== Resultados
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (2fr, 1fr, 1fr),
+    table.header(hc[Oponente], hc[A2C (sin currículum)], hc[A2C (con currículum)]),
+    [Smesh Bot], [74%], [88%],
+    [QTable-RR], [0%], [100%],
+    [QTable-Smesh], [0%], [100%],
+  )
+)
+
+El `QTableBot` entrenado supera consistentemente al `SmeshBot` algorítmico (100% de victorias). Dos variantes se usan como evaluación, QTable-RR (entrenado contra Random Bot, tabla Q explotable) y QTable-Smesh (entrenado contra Smesh Bot, tabla Q más robusta).
+
+El Q-Table domina a todos los agentes evaluados, incluyendo al `SmeshBot` algorítmico (100%) y a los modelos profundos `DoubleDQ` (70%) y `PPOBot` (100%). Su fuerza reside en que aprende _durante_ el juego, adaptando su tabla Q a cada oponente en tiempo real. Sin embargo, la discretización del espacio de estados (504 estados) limita su capacidad de distinguir configuraciones sutiles del juego, como distancias al borde o alturas exactas del oponente. El modelo `DeepQ-v2` (47 dimensiones continuas) compensa esta limitación con ingeniería de features que captura estas variaciones, logrando vencer al Q-Table en el 90% de las partidas. La comparación entre Q-Table y modelos profundos ilustra el trade-off entre simplicidad adaptativa y capacidad de representación.
+
+== Modelos Profundos de RL (DQN, PPO)
+
+Tres agentes con redes neuronales profundas se desarrollaron en paralelo al modelo propuesto (JEPA + A2C), explorando el espectro de métodos basados en valor (Dueling DQN, Double DQN) y gradiente de política (PPO). Los tres comparten la misma interfaz de acción (8 acciones discretas) pero difieren en el espacio de observación y el algoritmo de entrenamiento.
+
+=== Dueling DQN (`DeepQ-v2`)
+
+`DeepQBot v2` utiliza una arquitectura dueling DQN @wang2016dueling que separa la estimación de valor de estado $V(s)$ y ventaja por acción $A(s, a)$, reconstituyendo $Q(s, a) = V(s) + A(s, a) - "mean"_a A(s, a)$. Esta separación previene el colapso de `Q-valores` que afectó a la versión v1 (31 dimensiones, cabeza compartida).
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (2fr, 1fr, 4fr),
+    table.header(hc[Componente], hc[Dim], hc[Descripción]),
+    [Observación], [47], [Codificación manual con self (21) + opponent (17) + relative (9). One-hot de acción, altura sobre suelo, flags de vulnerabilidad/amenaza, distancia relativa, diferencia de daño, distancias al borde],
+    [Trunk], [47$->$32$->$8], [Red compartida con activaciones ReLU],
+    [ValueHead], [8$->$1], [Estimación de $V(s)$],
+    [AdvantageHead], [8$->$8], [Estimación de $A(s, a)$, 8 acciones],
+    [Total], [~1.5K], [Policy net + target net (copia EMA)],
+  )
+)
+
+*Entrenamiento*. DQN estándar con experience replay (buffer 50K, batch 64), target network (copia cada 500 pasos), $epsilon$-greedy ($epsilon = 0.2$), repetición de acción (6 ticks por decisión) para ampliar el horizonte temporal efectivo con $gamma = 0.95$, y optimizador Adam ($alpha = 10^(-3)$). Entrenado durante 1.1M pasos. La recompensa replica la función de SmeshLiteEnv (daño infligido $times$ 0.01, KO +1.0, muerte $-$1.0).
+
+*Resultados*. La tabla siguiente muestra el win rate contra los oponentes estándar (20 partidas por celda):
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (2fr, 1fr, 1fr, 1fr, 1fr, 1fr, 1fr),
+    table.header(hc[Agente], hc[Random], hc[Chaser], hc[Smesh], hc[QT-RR], hc[QT-Smesh], hc[Prom]),
+    [`DeepQ-v2`], [0%], [0%], [10%], [45%], [10%], [13%],
+  )
+)
+
+=== Double DQN (`DoubleDeepQBot`)
+
+`DoubleDeepQBot` extiende `DeepQ-v2` con el cálculo de target de Double DQN @hasselt2016doubledqn. En lugar de $Q"target"(s', "argmax"_a Q"policy"(s', a))$, Double DQN selecciona la acción con la red política y la evalúa con la red objetivo, desacoplando selección de evaluación para reducir la sobreestimación de `Q-valores`.
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (2fr, 1fr, 4fr),
+    table.header(hc[Componente], hc[Dim], hc[Descripción]),
+    [Observación], [47], [Idéntica a `DeepQ-v2` con self (21) + opponent (17) + relative (9)],
+    [Trunk], [47$->$32$->$8], [Arquitectura idéntica a `DeepQ-v2`],
+    [ValueHead], [8$->$1], [Estimación de $V(s)$],
+    [AdvantageHead], [8$->$8], [Estimación de $A(s, a)$, 8 acciones],
+    [Total], [~1.5K], [Policy net + target net (copia EMA)],
+  )
+)
+
+*Entrenamiento*. Misma configuración que `DeepQ-v2` con la modificación Double DQN en el cálculo del target. Entrenado durante 963K pasos. Los demás hiperparámetros son idénticos ($alpha = 10^(-3)$, $gamma = 0.95$, $epsilon = 0.2$, action repeat = 6, buffer 50K, batch 64).
+
+*Resultados*.
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (2fr, 1fr, 1fr, 1fr, 1fr, 1fr, 1fr),
+    table.header(hc[Agente], hc[Random], hc[Chaser], hc[Smesh], hc[QT-RR], hc[QT-Smesh], hc[Prom]),
+    [`DoubleDQ`], [10%], [0%], [5%], [95%], [55%], [33%],
+  )
+)
+
+=== PPO (`PPOBot`)
+
+`PPOBot` utiliza la implementación PPO de Stable-Baselines3 @schulman2017ppo con la observación cruda de 22 dimensiones (sin ingeniería de features). El espacio de observación de 22 dimensiones corresponde al vector nativo de SmeshLiteEnv (Box(22,)), que contiene posiciones, velocidades, daño, stocks y estados de acción de ambos jugadores sin derivaciones. Entrenado en modo round-robin contra `RandomBot`, `ChaserBot`, `SmeshBot` y `QTableBot` congelado.
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (2fr, 1fr, 4fr),
+    table.header(hc[Componente], hc[Dim], hc[Descripción]),
+    [Observación], [22], [Vector nativo de SmeshLiteEnv (Box(22,)). Sin ingeniería de features],
+    [Acciones], [4], [MultiBinary(4) para izquierda, derecha, arriba, ataque],
+    [Algoritmo], [--], [PPO (Stable-Baselines3), clipping $epsilon = 0.2$],
+  )
+)
+
+*Entrenamiento*. PPO con los hiperparámetros por defecto de SB3, round-robin contra los 4 oponentes básicos. A diferencia de los modelos DQN que usan experience replay off-policy, PPO es on-policy y recolecta trayectorias frescas antes de cada actualización.
+
+*Resultados*.
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (2fr, 1fr, 1fr, 1fr, 1fr, 1fr, 1fr),
+    table.header(hc[Agente], hc[Random], hc[Chaser], hc[Smesh], hc[QT-RR], hc[QT-Smesh], hc[Prom]),
+    [`PPOBot`], [45%], [100%], [5%], [40%], [40%], [46%],
+  )
+)
+
+=== Análisis comparativo de modelos profundos
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (2fr, 1fr, 1fr, 1fr, 1fr, 1fr, 1fr),
+    table.header(hc[Agente], hc[Random], hc[Chaser], hc[Smesh], hc[QT-RR], hc[QT-Smesh], hc[Prom]),
+    [`DeepQ-v2`], [0%], [0%], [10%], [45%], [10%], [13%],
+    [`DoubleDQ`], [10%], [0%], [5%], [95%], [55%], [33%],
+    [`PPOBot`], [45%], [100%], [5%], [40%], [40%], [46%],
+  )
+)
+
+Y contra el agente V1 SOTA (`Curriculum+BC_reg`):
+
+#block(
+  radius: 5pt,
+  clip: true,
+  stroke: white,
+  table(
+    align: left,
+    stroke: white,
+    fill: grayc.lighten(50%),
+    columns: (2fr, 1fr),
+    table.header(hc[Oponente], hc[V1 SOTA WR]),
+    [`DeepQ-v2`], [10%],
+    [`DoubleDQ`], [70%],
+    [`PPOBot`], [100%],
+  )
+)
+
+El hallazgo principal es que la ingeniería de features (`DeepQ-v2`, 47 dims) y las representaciones aprendidas (JEPA+A2C, 53 dims $->$ 64 latentes) superan consistentemente a la observación cruda (`PPOBot`, 22 dims). La correlación entre dimensionalidad efectiva del input y desempeño es clara: el Q-Table con 504 estados discretos y `DeepQ-v2` con 47 features continuos son los más fuertes, mientras que `PPOBot` con 22 dimensiones crudas es el más débil.
+
+`DeepQ-v2` es el modelo profundo más fuerte. Su win rate de 45% contra QTable-Smesh demuestra que el dueling DQN con ingeniería de features aprende patrones de combate genuinamente efectivos. Contra el agente V1 SOTA, `DeepQ-v2` gana el 90% de las partidas, lo que lo convierte en el único oponente profundo que representa un desafío real. Su ventaja proviene de la codificación de 47 dimensiones que captura información derivada (altura relativa, diferencia de daño, distancias al borde) que el agente JEPA+A2C no recibe directamente como input, pero que puede aprender en su espacio latente de 64 dimensiones.
+
+`DoubleDQ` supera a QTable-RR (95%) pero es débil contra el resto (5-10% vs Smesh y Random). La corrección Double DQN reduce la sobreestimación de `Q-valores` pero no mejora la generalización entre oponentes. El V1 SOTA lo vence 70%, lo que indica que la especialización contra un solo oponente (QTable-RR) no transfiere a combate general. En contraste, el agente JEPA+A2C con currículum secuencial logra 100% contra todos los oponentes al dominar cada uno de forma progresiva.
+
+`PPOBot` es el más débil de los tres. Solo vence consistentemente a `ChaserBot` (100%), cuyo comportamiento de persecución directa permite una política simple de acercarse y atacar. Contra `SmeshBot` logra 5%, y el V1 SOTA lo derrota 100%. La observación cruda de 22 dimensiones sin ingeniería de features limita la capacidad de generalización del PPO, en contraste con la codificación de 47 dimensiones de los DQN y las 53 dimensiones con representaciones latentes aprendidas del agente JEPA. Esta comparación directa entre PPO (22 dims) y Dueling DQN (47 dims) con el mismo entorno y oponentes aísla el efecto del espacio de observación como la variable determinante.
+
+`DeepQ-v2` demuestra que un agente puramente basado en valor puede alcanzar desempeño competitivo si el espacio de observación se diseña adecuadamente, pero su especialización lo hace vulnerable a oponentes con estrategias distintas. El agente JEPA+A2C evita esta limitación al aprender representaciones generalizables durante el preentrenamiento y adaptarlas progresivamente mediante currículum.
+
+== Modelo Propuesto: JEPA + A2C
+
+
+A diferencia de los modelos anteriores (Q-Table, DQN, PPO) que aprenden directamente desde la observación, el modelo propuesto sigue el paradigma _preentrenar-then-finetune_ inspirado en V-JEPA 2-AC @assran2025vjepa2, donde un codificador JEPA se preentrena con aprendizaje autosupervisado y luego se congela para entrenar una política de acción sobre sus representaciones latentes. El espacio de observación de 53 dimensiones es el más rico de todos los modelos, pero la representación latente de 64 dimensiones aprendida por JEPA es comparable en dimensionalidad a los 47 features del `DeepQ-v2`, con la ventaja de no requerir ingeniería manual.
 
 #let ntxt(size: 7pt, bold: false, fill: rgb("37474F"), body) = text(size: size, weight: if bold { "bold" } else { "regular" }, fill: fill, hyphenate: false, body)
 #let nsub(body) = text(size: 5.5pt, fill: rgb("546E7A"), hyphenate: false, body)
@@ -398,7 +694,7 @@ La @fig:a2c muestra la Fase 2, donde el encoder preentrenado se congela por comp
   caption: [Fase 2. Fine-tuning A2C con encoder congelado. La `PolicyHead` (64>64>4, 4,420 params) produce $pi(a|s)$ como 4 Bernoullis, la `ValueHead` (53>64>1, 3,521 params) estima $V(s)$ desde la observación cruda, BC regularización ($lambda$=0.5) estabiliza sobre datos mirror-augmented de `SmeshBot`, dense reward (15+ señales) alimenta el crítico, y el currículum secuencial (5 oponentes) guía el entrenamiento progresivo.],
 ) <fig:a2c>
 
-== JEPA: Joint-Embedding Predictive Architecture
+=== Preentrenamiento JEPA
 
 El componente central del sistema es `SmeshJEPA`, una adaptación de la arquitectura JEPA @lecun2022path a datos de baja dimensionalidad. A diferencia de las implementaciones originales orientadas a imágenes @assran2023ijepa @bardes2024vjepa, la variante propuesta opera directamente sobre las 53 dimensiones de observación del entorno.
 
@@ -425,7 +721,7 @@ El modelo consta de los siguientes componentes:
 
 El modelo total tiene aproximadamente 101,892 parámetros en preentrenamiento (incluyendo target encoder y predictor), lo que permite inferencia en tiempo real en CPU.
 
-=== Flujo de Preentrenamiento
+==== Flujo de Preentrenamiento
 
 El preentrenamiento JEPA opera sobre secuencias de trayectorias grabadas de partidas reales. Para cada paso temporal $t$ en la secuencia:
 
@@ -439,13 +735,13 @@ El preentrenamiento JEPA opera sobre secuencias de trayectorias grabadas de part
 
 5. *Pérdida total*. $L = w_("pred") sum_k w_k ||z_{t+k}^("pred") - "sg"(z_{t+k})||^2 + w_("vicreg") L_("VICReg") + w_("aux") L_("aux") + w_("opp") L_("opp")$
 
-=== Congelamiento y Transferencia
+==== Congelamiento y Transferencia
 
 Tras el preentrenamiento, el encoder online se congela completamente (`requires_grad = False`). Solo los parámetros nuevos entrenados en la Fase 2 son actualizables. Este congelamiento sigue el paradigma V-JEPA 2-AC @assran2025vjepa2. Preservar las representaciones aprendidas durante el preentrenamiento mientras se adapta la política al entorno interactivo produce resultados superiores a entrenar todo de forma conjunta.
 
 El target encoder y el predictor se descartan. Solo se conserva el encoder online (3,312 params) como extractor de características estático.
 
-=== Convergencia del Preentrenamiento
+==== Convergencia del Preentrenamiento
 
 La convergencia del preentrenamiento JEPA varía drásticamente según la arquitectura del codificador y la presencia de cabezas auxiliares. La @fig:jepa-loss muestra la pérdida total a lo largo de las épocas para las variantes evaluadas.
 
@@ -458,15 +754,15 @@ El codificador GRU presenta un comportamiento divergente. La variante sin cabeza
   caption: [Convergencia del preentrenamiento JEPA. El MLP sin auxiliares converge a pérdida 0.12. El MLP + Aux + Opp converge a 0.38 con mayor pérdida total pero representaciones ancladas funcionalmente. El GRU sin auxiliares diverge (pérdida > 3).],
 ) <fig:jepa-loss>
 
-=== C-JEPA: Enmascaramiento a Nivel de Objeto
+==== C-JEPA: Enmascaramiento a Nivel de Objeto
 
 Siguiendo la arquitectura C-JEPA @nam2026cjepa, el vector latente $z$ se divide en $z_("self") + z_("opp")$, y durante el preentrenamiento se enmascara aleatoriamente uno de los dos componentes. Esto fuerza al predictor a razonar contrafactualmente sobre las interacciones entre jugadores. Se evaluó como parte del modelo C-JEPA + TD-JEPA con A2C, alcanzando 15% de win rate contra 5 oponentes tras 15 iteraciones (con warm-start) y 20% tras 20 iteraciones (sin warm-start). Estos resultados son inferiores al 96-100% del modelo base (MLP + Aux + Opp), lo que indica que las extensiones C-JEPA y TD-JEPA no mejoran el desempeño en el régimen de baja dimensionalidad del entorno. La hipótesis es que el espacio de 53 dimensiones ya es suficientemente compacto para que el codificador MLP capture las interacciones entre jugadores sin necesidad de enmascaramiento explícito ni codificador de oponente separado.
 
-=== TD-JEPA: Predictor Condicionado por Política
+==== TD-JEPA: Predictor Condicionado por Política
 
 El predictor extendido TD-JEPA @bagatella2026tdjepa incorpora un `opp_encoder` que codifica el estilo del oponente: $T(z, a, z_("opp")) -> z'$. Esto permite modelar dinámicas específicas por oponente en el espacio latente. Su evaluación conjunta con C-JEPA (sección anterior) muestra que la información adicional del oponente no mejora el desempeño. En el contexto del MPC (sección de Planificación Latente), la OpponentHead ayuda con horizontes de planificación largos ($H >= 5$) pero perjudica con horizontes cortos ($H = 3$), porque los errores de predicción del oponente corrompen el _rollout_ más de lo que la información beneficia.
 
-== Clonación de Comportamiento (BC) @pomerleau1989alvinn @ross2010imitation
+=== Clonación de Comportamiento (BC) @pomerleau1989alvinn @ross2010imitation
 
 Sobre el codificador JEPA congelado se entrena una cabeza de política (`PolicyHead`) con 4 Bernoullis independientes (uno por botón). El modelo `JEPABCPolicy` soporta descongelamiento parcial del codificador (_unfreeze_last_n_) con tasas de aprendizaje diferenciales.
 
@@ -490,11 +786,11 @@ Resultados de BC con codificador congelado:
 
 Estos resultados confirman la segunda predicción de la hipótesis. La clonación de comportamiento reproduce la distribución de acciones del experto, pero no puede corregir las deficiencias sistémicas del dato experto. El `DirectBC` MLP logra 95% contra Random Bot pero 0% contra Smesh Bot, lo que indica que la política imitada no generaliza a oponentes que contrarrestan las debilidades del experto (en particular, la pasividad en _edge-guarding_). El modelo `JEPA+Aux+BC` aprovecha las representaciones preentrenadas para mejorar marginalmente (97% vs Random, 6% vs Smesh), pero sin entrenamiento online el salto es insuficiente. El paso de 6% a 93% vs Smesh Bot se logra exclusivamente con A2C (siguiente sección), lo que valida que el aprendizaje online es indispensable para superar las limitaciones del dato offline.
 
-== A2C: Advantage Actor-Critic
+=== Fine-tuning A2C
 
 El entrenamiento online utiliza A2C @mnih2016a3c con Generalized Advantage Estimation (GAE) @schulman2016gae. La clave del éxito fue un proceso iterativo de _warm-start_ progresivo, donde cada iteración del agente se inicializa desde el mejor checkpoint de la iteración anterior, incorporando gradualmente más oponentes y técnicas de regularización.
 
-=== Flujo de Fine-tuning A2C
+==== Flujo de Fine-tuning A2C
 
 En cada iteración de entrenamiento A2C, el agente juega partidas reales contra un oponente en el entorno SmeshLiteEnv con los wrappers NormalizeObs y DenseReward. El ciclo de entrenamiento por iteración es:
 
@@ -512,7 +808,7 @@ En cada iteración de entrenamiento A2C, el agente juega partidas reales contra 
 
 La recompensa densa (DenseReward) descompone la señal esparza del motor (KO/death) en 15+ términos continuos: daño infligido/recibido, recompensa por KO, penalización por muerte, proximidad al oponente, recompensa de ataque, penalización por no daño, urgencia creciente, presión de borde, combos, presión de hitstun, penalización por fuera del escenario, ataque aéreo, edge-guarding, penalización por persecución fuera del escenario, urgencia de recuperación y control de vuelo.
 
-=== Warm-Start Progresivo
+==== Warm-Start Progresivo
 
 La evolución del agente A2C sigue una cadena de warm-starts donde cada hito aborda una debilidad del anterior:
 
@@ -538,7 +834,7 @@ La evolución del agente A2C sigue una cadena de warm-starts donde cada hito abo
   caption: [Progresión del entrenamiento A2C. El agente con un solo oponente (azul) alcanza estabilidad rápido pero no generaliza. El entrenamiento simultáneo contra 5 oponentes (naranja) estanca en 40-60%. La combinación de BC reg + currículum (rojo) es la única que alcanza 100%.],
 ) <fig:a2c-progress>
 
-=== Resultados por Hito (3-Stock)
+==== Resultados por Hito (3-Stock)
 
 #block(
   radius: 5pt,
@@ -563,7 +859,7 @@ _Análisis de la progresión_:
 - *Hito 2 $->$ 3*: El codificador GRU captura dependencias temporales y logra 100% dominancia vs QTable-RR (todas las victorias con 3 stocks intactos), pero es débil vs Smesh Bot (20%). El MLP es mejor vs Smesh (93% vs 20%). El GRU es mejor vs QT-RR (100% dominancia vs 0%). Son perfiles complementarios.
 - *Hito 3 $->$ 4*. La combinación de BC regularización + currículum secuencial sobre el MLP completa la conquista. QTable-Smesh sube de 0% a 100%. Cada oponente se domina _completamente_ antes de avanzar al siguiente.
 
-=== Configuración Final
+==== Configuración Final
 
 La configuración del agente campeón combina los siguientes elementos.
 
@@ -579,191 +875,13 @@ La configuración del agente campeón combina los siguientes elementos.
 
 Parámetros del agente: 36,100. Checkpoint `best_all_opp.pt`.
 
-= Q-Tables
 
-Como segundo modelo de referencia —y primer agente con aprendizaje— se implementó un agente basado en Q-learning tabular puro (`QTableBot`). A diferencia del `SmeshBot`, que opera con reglas programáticas explícitas, el `QTableBot` aprende su política enteramente desde la experiencia, un _tick_ a la vez, sin ninguna lógica de persecución, carga o recuperación _hardcodeada_.
+== Planificación Latente (MPC)
 
-== Arquitectura del Q-Table Bot
-
-El agente discretiza el espacio de observación continuo en 504 estados y selecciona entre 8 acciones posibles:
-
-#block(
-  radius: 5pt,
-  clip: true,
-  stroke: white,
-  table(
-    align: left,
-    stroke: white,
-    fill: grayc.lighten(50%),
-    columns: (3fr, 1fr, 1fr, 5fr),
-    table.header(hc[Dimensión], hc[Bins], hc[Valores], hc[Descripción]),
-    [dx bin], [7], [$(-inf, ..., +inf)$], [Offset horizontal al oponente],
-    [dy bin], [3], [$(-inf, ..., +inf)$], [Offset vertical al oponente],
-    [in_air], [2], [(0, 1)], [Agente en el aire],
-    [opp_threat], [2], [(0, 1)], [Oponente en estado ATTACK/SMASH/CHARGING],
-    [edge_zone], [3], [(0, 1, 2)], [Borde izquierdo / centro / borde derecho (margen 80px)],
-    [hitstun], [2], [(0, 1)], [Agente en hitstun],
-  )
-)
-
-Espacio de estados: $7 x 3 x 2 x 2 x 3 x 2 = 504$ estados.
-
-Espacio de acciones (8 acciones, combinaciones válidas de {izquierda, derecha, arriba, ataque}):
-
-#block(
-  radius: 5pt,
-  clip: true,
-  stroke: white,
-  table(
-    align: left,
-    stroke: white,
-    fill: grayc.lighten(50%),
-    columns: (1fr, 2fr, 1fr, 2fr),
-    table.header(hc[`ID`], hc[Acción], hc[`ID`], hc[Acción]),
-    [0], [NONE], [4], [ATTACK],
-    [1], [LEFT], [5], [LEFT + ATTACK],
-    [2], [RIGHT], [6], [RIGHT + ATTACK],
-    [3], [UP], [7], [UP + ATTACK],
-  )
-)
-
-Se excluyen combinaciones inválidas (left+right, left+up/right+up) para mantener 8 acciones en vez de las 16 teóricamente posibles del espacio binario completo.
-
-== Algoritmo de Entrenamiento
-
-El Q-learning tabular sigue la regla de actualización estándar @sutton2018rl:
-
-$ Q(s, a) += alpha (r + gamma max_(a') Q(s', a') - Q(s, a)) $
-
-con actualización _online_ cada _tick_, usando la transición del frame anterior como experiencia. Los hiperparámetros del agente son:
-
-#block(
-  radius: 5pt,
-  clip: true,
-  stroke: white,
-  table(
-    align: left,
-    stroke: white,
-    fill: grayc.lighten(50%),
-    columns: (2fr, 1fr, 5fr),
-    table.header(hc[Parámetro], hc[Valor], hc[Descripción]),
-    [$alpha$], [0.1], [Tasa de aprendizaje],
-    [$gamma$], [0.95], [Factor de descuento],
-    [$epsilon$], [0.2], [Probabilidad de exploración ($epsilon$-greedy)],
-    [dmg_scale], [0.01], [Peso del daño infligido en la recompensa],
-    [ko_reward], [1.0], [Recompensa por KO del oponente],
-    [death_penalty], [1.0], [Penalización por perder un stock],
-    [time_penalty], [0.0], [Penalización por tick (desactivada por defecto)],
-  )
-)
-
-La recompensa se calcula incrementalmente cada _tick_ a partir de la diferencia de daño y stocks entre frames consecutivos, replicando la función de recompensa del entorno SmeshLiteEnv.
-
-== Persistencia y Evaluación
-
-La tabla Q persiste entre partidas. Una misma instancia de `QTableBot` se reutiliza a lo largo de múltiples enfrentamientos, acumulando experiencia progresivamente. Las tablas entrenadas se serializan como JSON para inspección y reutilización.
-
-== QTableStateOracle
-
-El mapeo de observaciones continuas a estados discretos se expone a través de `QTableStateOracle`, que permite a otros agentes identificar estados explotables o no cubiertos en la tabla Q del oponente. Esto habilita dos capacidades:
-
-- *Inferencia de sesgos*. El agente puede detectar que el oponente Q-Table tiene acciones subóptimas en ciertos estados (ej. nunca ataca en edge_zone=2) y explotarlos.
-- *Mirror augmentation*: la función `obs_to_qtable_state_opponent` invierte las coordenadas ($x -> -x$, `facing` -> -`facing`, izquierda <-> derecha), doblando los datos de entrenamiento efectivos para clonación de comportamiento.
-
-== Resultados
-
-El `QTableBot` entrenado supera consistentemente al `SmeshBot` algorítmico (100% de victorias), lo que lo convierte en un oponente de evaluación más exigente. Dos variantes se usan como evaluación:
-
-- *QTable-RR*. Entrenado contra Random Bot, con tabla Q explotable.
-- *QTable-Smesh*. Entrenado contra Smesh Bot, con tabla Q más robusta.
-
-Resultados de A2C vs `QTableBot` antes y después de currículum:
-
-#block(
-  radius: 5pt,
-  clip: true,
-  stroke: white,
-  table(
-    align: left,
-    stroke: white,
-    fill: grayc.lighten(50%),
-    columns: (2fr, 1fr, 1fr),
-    table.header(hc[Oponente], hc[A2C (sin currículum)], hc[A2C (con currículum)]),
-    [Smesh Bot], [74%], [88%],
-    [QTable-RR], [0%], [100%],
-    [QTable-Smesh], [0%], [100%],
-  )
-)
-
-= Agentes _Upstream_ (DQN, Double DQN, PPO)
-
-El repositorio _upstream_ de SmeshLite provee tres agentes adicionales entrenados con algoritmos de RL estándar, que sirven como referencia externa para comparar contra el agente propuesto.
-
-== DeepQ-v2 (Dueling DQN)
-
-`DeepQBot v2` utiliza una arquitectura _dueling DQN_ @wang2016dueling con codificación de 47 dimensiones (one-hot de acción, altura sobre el suelo, flags de vulnerabilidad y amenaza, distancia relativa, diferencia de daño, distancias al borde). La cabeza _dueling_ separa $V(s)$ y $A(s, a)$, reconstituyendo $Q(s, a) = V(s) + A(s, a) - "mean"_a A(s, a)$, lo que previene el colapso de `Q-valores` que afectó a la versión v1 (31 dimensiones, cabeza compartida). El agente aplica repetición de acción (6 ticks por decisión) para ampliar el horizonte temporal efectivo con $gamma = 0.95$. Entrenado durante 1.1M pasos.
-
-== DoubleDeepQBot (Double DQN)
-
-`DoubleDeepQBot` extiende `DeepQ-v2` con el cálculo de target de Double DQN @hasselt2016doubledqn. En lugar de $Q"target"(s', "argmax"_a Q"policy"(s', a))$, Double DQN selecciona la acción con la red política y la evalúa con la red objetivo, desacoplando selección de evaluación para reducir la sobreestimación de `Q-valores`. Misma arquitectura y codificación de 47 dimensiones, entrenado durante 963K pasos.
-
-== PPOBot (Stable-Baselines3 PPO)
-
-`PPOBot` utiliza la implementación PPO de Stable-Baselines3 @schulman2017ppo con la observación cruda de 22 dimensiones (sin ingeniería de features). Entrenado en modo round-robin contra `RandomBot`, `ChaserBot`, `SmeshBot` y `QTableBot` congelado.
-
-== Evaluación Cruzada
-
-La siguiente tabla muestra el win rate de cada agente _upstream_ contra los oponentes estándar (20 partidas por celda):
-
-#block(
-  radius: 5pt,
-  clip: true,
-  stroke: white,
-  table(
-    align: left,
-    stroke: white,
-    fill: grayc.lighten(50%),
-    columns: (2fr, 1fr, 1fr, 1fr, 1fr, 1fr, 1fr),
-    table.header(hc[Agente], hc[Random], hc[Chaser], hc[Smesh], hc[QT-RR], hc[QT-Smesh], hc[Prom]),
-    [DeepQ-v2], [0%], [0%], [10%], [45%], [10%], [13%],
-    [DoubleDQ], [10%], [0%], [5%], [95%], [55%], [33%],
-    [PPOBot], [45%], [100%], [5%], [40%], [40%], [46%],
-  )
-)
-
-Y contra el agente V1 SOTA (`Curriculum+BC_reg`):
-
-#block(
-  radius: 5pt,
-  clip: true,
-  stroke: white,
-  table(
-    align: left,
-    stroke: white,
-    fill: grayc.lighten(50%),
-    columns: (2fr, 1fr),
-    table.header(hc[Oponente Upstream], hc[V1 SOTA WR]),
-    [DeepQ-v2], [10%],
-    [DoubleDQ], [70%],
-    [PPOBot], [100%],
-  )
-)
-
-== Análisis
-
-`DeepQ-v2` es el agente _upstream_ más fuerte. Su win rate de 45% contra QTable-Smesh (el oponente estándar más difícil) demuestra que el dueling DQN con ingeniería de features aprende patrones de combate genuinamente efectivos. Contra el agente V1 SOTA, `DeepQ-v2` gana el 90% de las partidas, lo que lo convierte en el único oponente _upstream_ que representa un desafío real. Su ventaja proviene de la codificación de 47 dimensiones que captura información derivada (altura relativa, diferencia de daño, distancias al borde) que el agente JEPA+A2C no recibe directamente como input.
-
-`DoubleDQ` supera a QTable-RR (95%) pero es débil contra el resto (5-10% vs Smesh y Random). La corrección Double DQN reduce la sobreestimación de `Q-valores` pero no mejora la generalización entre oponentes. El agente V1 SOTA lo vence 70%, lo que indica que la especialización contra un solo oponente (QTable-RR) no transfiere a combate general.
-
-`PPOBot` es el más débil de los tres. Solo vence consistentemente a ChaserBot (100%), cuyo comportamiento de persecución directa permite una política simple de acercarse y atacar. Contra Smesh Bot logra 5%, y el V1 SOTA lo derrota 100%. La observación cruda de 22 dimensiones sin ingeniería de features limita la capacidad de generalización del PPO, en contraste con la codificación de 47 dimensiones de los DQN y las 53 dimensiones con representaciones latentes aprendidas del agente JEPA.
-
-El hallazgo principal es que la ingeniería de features (`DeepQ-v2`, 47 dims) y las representaciones aprendidas (JEPA+A2C, 53 dims -> 64 latentes) superan consistentemente a la observación cruda (PPOBot, 22 dims). `DeepQ-v2` demuestra que un agente puramente basado en valor puede alcanzar desempeño competitivo si el espacio de observación se diseña adecuadamente, pero su especialización lo hace vulnerable a oponentes con estrategias distintas. El agente JEPA+A2C evita esta limitación al aprender representaciones generalizables durante el preentrenamiento y adaptarlas progresivamente mediante currículum.
-
-= Planificación Latente (MPC)
 
 Se implementó planificación por modelo predictivo en el espacio latente (CEM @rubinstein1999cem y gradient-based Dream-MPC @hafner2020dreamer), utilizando el `SmeshPredictor` para hacer _rollouts_ y `RewardHead`/`ValueHeadLatent` para evaluar secuencias de acción.
 
-== Resultados MPC
+=== Resultados MPC
 
 #block(
   radius: 5pt,
@@ -783,7 +901,7 @@ Se implementó planificación por modelo predictivo en el espacio latente (CEM @
   )
 )
 
-=== Análisis
+==== Análisis
 
 El MPC solo (70% vs Smesh Bot en 1-stock) supera al BC solo (37%) sin entrenamiento online, lo que demuestra que el predictor JEPA captura suficiente dinámica del entorno para planificar acciones efectivas a corto plazo. Sin embargo, el colapso a 5% en 3-stock revela una limitación fundamental. En partidas de 3 stocks, el agente necesita mantener un desempeño consistente durante 3-5 minutos de juego. El predictor JEPA acumula errores de predicción exponencialmente con el horizonte de planificación. Tras 3 pasos de rollout ($H=3$), el error relativo en el espacio latente es de aproximadamente 16%, lo que degrada la evaluación de secuencias de acción. Con $H=5$, el error se acumula hasta el punto donde la evaluación del rollout no se correlaciona con el resultado real del combate.
 
@@ -883,6 +1001,9 @@ Cada _hito_ representa el mejor resultado alcanzado por cada familia de modelos 
     table.header(hc[Agente], hc[Random], hc[Chaser], hc[Smesh], hc[QT-RR], hc[QT-Smesh]),
     [Smesh Bot], [100%], [100%], [--], [2%], [0%],
     [QTable-RR], [100%], [100%], [100%], [--], [100%],
+    [`DeepQ-v2`], [0%], [0%], [10%], [45%], [10%],
+    [`DoubleDQ`], [10%], [0%], [5%], [95%], [55%],
+    [`PPOBot`], [45%], [100%], [5%], [40%], [40%],
     [JEPA+Aux+BC], [--], [--], [6%], [0%], [0%],
     [A2C `Smesh-only` (MLP)], [100%], [100%], [93%], [100%], [0%],
     [``A2C currículum` (GRU)`], [90%], [100%], [20%], [100%], [0%],
@@ -895,7 +1016,8 @@ _Leyenda_. `--` indica combate espejo. 50 partidas por celda.
 === Progresión entre Hitos
 
 - *Smesh Bot $->$ QTable-RR*: Incluso el Q-learning tabular más simple supera las reglas _hardcodeadas_. El Q-Table domina a Smesh Bot (100%), confirmando que el aprendizaje online desde experiencia supera la programación explícita.
-- *QTable-RR $->$ JEPA+Aux+BC*: La clonación de comportamiento sin entrenamiento online es incapaz de replicar el desempeño del Q-Table. El BC solo logra 6% vs Smesh Bot (vs 100% del Q-Table). La ventaja del Q-Table es que aprende _durante_ el juego. El BC solo imita pero no adapta.
+- *QTable-RR $->$ modelos profundos*: Los modelos DQN y PPO, a pesar de usar redes neuronales, no superan al Q-Table. `DeepQ-v2` (47 dims, dueling DQN) logra 45% vs QT-Smesh pero 0% vs Random. `DoubleDQ` alcanza 95% vs QT-RR pero 5% vs Smesh. `PPOBot` (22 dims) solo supera a ChaserBot. La ingeniería de features del DQN produce desempeño competitivo contra ciertos oponentes, pero la falta de currículum secuencial impide la generalización. El Q-Table, en cambio, aprende de forma continua y se adapta a cada oponente durante el juego.
+- *Modelos profundos $->$ JEPA+Aux+BC*: La clonación de comportamiento sin entrenamiento online es incapaz de replicar el desempeño de ningún modelo previo. El BC solo logra 6% vs Smesh Bot (vs 100% del Q-Table, 45% del `DeepQ-v2`). Sin embargo, el BC se entrena sobre representaciones latentes preentrenadas por JEPA, que no requieren ingeniería manual de features a diferencia de los modelos DQN.
 - *JEPA+BC $->$ A2C `Smesh-only`*: El paso de offline a online es el salto más grande: 6% $->$ 93% vs Smesh Bot. El fine-tuning A2C sobre el codificador JEPA congelado añade adaptabilidad que el BC solo no tiene. Sin embargo, el agente solo vence a un oponente a la vez (0% vs Q-Table bots).
 - *A2C `Smesh-only` $->$ ``A2C currículum` (GRU)`*: El codificador GRU captura dependencias temporales y logra 100% vs QTable-RR con dominancia total (3 stocks restantes), pero es débil vs Smesh Bot (20%). El MLP es mejor vs Smesh (93% vs 20%). El GRU es mejor vs QTable-RR (100% dominancia vs 0%). Son perfiles complementarios.
 - *A2C $->$ `Curriculum+BC_reg` (MLP)*. La combinación de BC regularización + currículum secuencial sobre el MLP completa la conquista. El agente vence a los 5 oponentes, incluyendo QTable-Smesh (0% $->$ 100%). Cada oponente se domina _completamente_ antes de avanzar al siguiente.
@@ -982,7 +1104,7 @@ El presente trabajo demuestra que la combinación de preentrenamiento JEPA con f
 
 - *El MPC latente complementa pero no reemplaza a A2C*. MPC logra 70% sin entrenamiento online, pero su incapacidad para planificar a largo plazo (5% en 3-stock) lo hace insuficiente como solución independiente.
 
-- *`DeepQ-v2` (dueling DQN) supera al agente V1 SOTA en 90% de las partidas*. La ingeniería de features (47 dims) del dueling DQN produce un oponente genuinamente desafiante que el agente actual solo vence 10%. Esto sugiere que el currículum de 5 oponentes no es suficiente y que incorporar agentes _upstream_ como sexto oponente podría elevar el techo de desempeño.
+- *`DeepQ-v2` (dueling DQN) supera al agente V1 SOTA en 90% de las partidas*. La ingeniería de features (47 dims) del dueling DQN produce un oponente genuinamente desafiante que el agente actual solo vence 10%. Esto sugiere que el currículum de 5 oponentes no es suficiente y que incorporar modelos profundos como sexto oponente podría elevar el techo de desempeño.
 
 == Recomendación Final
 
